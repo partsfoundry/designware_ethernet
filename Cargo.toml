@@ -1,6 +1,6 @@
 [package]
 name = "designware_ethernet"
-version = "0.1.0-pre.1"
+version = "0.1.0-pre.2"
 edition = "2024"
 rust-version = "1.88"
 description = "Synopsys DesignWare Ethernet QoS (dwmac 4.x/5.x) controller logic and its YT8531 PHY: rings, bring-up and descriptors, proven with Kani"
