@@ -3,7 +3,7 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## Unreleased
+## 0.1.0-pre.2
 
 - The receive ring has 64 descriptors (`RECEIVE_ENTRIES`), up from 16, so the ring holds a full
   65,535-byte Transmission Control Protocol (TCP) receive window: 45 segments of 1460 bytes, 46
