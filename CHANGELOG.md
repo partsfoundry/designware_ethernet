@@ -5,6 +5,11 @@ sentence beside it.
 
 ## Unreleased
 
+- The receive ring has 64 descriptors (`RECEIVE_ENTRIES`), up from 16, so the ring holds a full
+  65,535-byte Transmission Control Protocol (TCP) receive window: 45 segments of 1460 bytes, 46
+  descriptors with the one the ring holds back. The descriptors take 1,024 bytes of their page,
+  and the region grows to 42 pages (`layout::DIRECT_MEMORY_ACCESS_REGION_PAGES`), up from 18, for
+  128 KiB of receive buffers. A caller that sizes its region from that constant needs no change.
 - Breaking: `bring_up::bring_up` is now `bring_up_with_motorcomm_yt8531`, since it brings up that
   one physical layer device. A board with another device drives the controller through the module
   functions, and a generic bring-up can follow as an addition.
