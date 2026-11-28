@@ -4,8 +4,8 @@
 
 pub(crate) const PAGE: u64 = 4096;
 
-/// Receive descriptors. Sixteen 16-byte descriptors are 256 bytes, one page with room to grow.
-pub const RECEIVE_ENTRIES: u16 = 16;
+/// Receive descriptors. Sixty-four 16-byte descriptors are 1,024 bytes, inside their one page.
+pub const RECEIVE_ENTRIES: u16 = 64;
 
 /// Transmit descriptors.
 pub const TRANSMIT_ENTRIES: u16 = 16;

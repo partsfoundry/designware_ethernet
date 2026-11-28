@@ -372,24 +372,24 @@ fn descriptor_words_put_ownership_in_the_high_word_of_the_second_store() {
     );
 }
 
-/// **The region's layout, in bytes**: two pages of rings, sixteen receive buffers, sixteen
+/// **The region's layout, in bytes**: two pages of rings, sixty-four receive buffers, sixteen
 /// transmit buffers. The kernel half allocates `layout::DIRECT_MEMORY_ACCESS_REGION_PAGES` from this, so a slip here maps a
 /// region too small for the buffers the rings point at.
 #[test]
 fn the_region_is_two_ring_pages_then_the_buffers() {
     assert_eq!(layout::RECEIVE_BUFFERS, 0x2000);
-    assert_eq!(layout::TRANSMIT_BUFFERS, 0xa000);
-    assert_eq!(layout::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x1_2000);
+    assert_eq!(layout::TRANSMIT_BUFFERS, 0x2_2000);
+    assert_eq!(layout::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x2_a000);
     assert_eq!(layout::receive_buffer(1), 0x2800);
     assert_eq!(
         layout::receive_buffer(RECEIVE_ENTRIES + 1),
         0x2800,
         "reduced mod the ring"
     );
-    assert_eq!(layout::transmit_buffer(1), 0xa800);
+    assert_eq!(layout::transmit_buffer(1), 0x2_2800);
     assert_eq!(
         layout::transmit_buffer(TRANSMIT_ENTRIES + 1),
-        0xa800,
+        0x2_2800,
         "reduced mod the ring"
     );
 }
@@ -430,7 +430,7 @@ fn the_descriptor_bits_are_where_the_databook_puts_them() {
     );
 }
 
-/// The held-back slot is truly held back: descriptor 15 is not the device's after `start`.
+/// The held-back slot is truly held back: descriptor 63 is not the device's after `start`.
 /// The tail alone would not show it, since the simulated device stops at the tail either way.
 /// And a transmit ring a previous run left owned is cleared whole, so the first reclaim does
 /// not wait on a frame nobody queued.

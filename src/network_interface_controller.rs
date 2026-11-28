@@ -857,7 +857,7 @@ mod tests {
             network_interface_controller.register(
                 registers::CHANNEL_RECEIVE_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER
             ),
-            15
+            63
         );
         assert_eq!(
             network_interface_controller.register(registers::CHANNEL_RECEIVE_CONTROL_REGISTER) >> 1

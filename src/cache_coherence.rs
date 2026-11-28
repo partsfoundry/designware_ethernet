@@ -413,7 +413,7 @@ mod tests {
             network_interface_controller.receive_available(),
             usize::from(POSTED_RECEIVE_ENTRIES)
         );
-        assert_eq!(POSTED_RECEIVE_ENTRIES, 15);
+        assert_eq!(POSTED_RECEIVE_ENTRIES, 63);
     }
 
     /// After a coherent loopback, the CPU sees receive descriptor 0 handed back and transmit
