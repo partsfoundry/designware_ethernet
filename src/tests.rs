@@ -9,6 +9,20 @@ use crate::simulator::{Memory, NetworkInterfaceController};
 
 const PHYSICAL_ADDRESS: u64 = 0x4800_0000;
 
+/// A data plane over the simulated controller's region and DMA register page, started after the
+/// controller was configured for that region, as the kernel half hands it over.
+fn started(
+    network_interface_controller: &mut NetworkInterfaceController,
+) -> DataPlane<simulator::Cpu, simulator::Channel> {
+    network_interface_controller.program_rings_and_start();
+    let mut data_plane = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    data_plane.start().unwrap();
+    data_plane
+}
+
 fn frame(length: usize, seed: u8) -> Vec<u8> {
     (0..length).map(|i| seed.wrapping_add(i as u8)).collect()
 }
@@ -17,9 +31,7 @@ fn frame(length: usize, seed: u8) -> Vec<u8> {
 fn start_hands_the_device_every_receive_buffer_but_one() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let _data_plane = started(&mut network_interface_controller);
     assert_eq!(
         network_interface_controller.receive_tail(),
         (PHYSICAL_ADDRESS + layout::receive_descriptor(RECEIVE_ENTRIES - 1)) as u32
@@ -35,9 +47,7 @@ fn start_hands_the_device_every_receive_buffer_but_one() {
 fn frames_arrive_in_order_through_more_than_one_lap_of_the_ring() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
     for k in 0..(3 * RECEIVE_ENTRIES as usize) {
         let f = frame(60 + k, k as u8);
@@ -45,15 +55,10 @@ fn frames_arrive_in_order_through_more_than_one_lap_of_the_ring() {
             network_interface_controller.wire_in(&f),
             "the device had a buffer for frame {k}"
         );
-        let n = network_interface_controller
-            .with(|r, t| data_plane.receive(r, t, &mut out))
-            .unwrap();
+        let n = data_plane.receive(&mut out).unwrap();
         assert_eq!(&out[..n], &f[..]);
     }
-    assert_eq!(
-        network_interface_controller.with(|r, t| data_plane.receive(r, t, &mut out)),
-        None
-    );
+    assert_eq!(data_plane.receive(&mut out), None);
     assert_eq!(data_plane.dropped(), 0);
 }
 
@@ -61,20 +66,14 @@ fn frames_arrive_in_order_through_more_than_one_lap_of_the_ring() {
 fn a_ring_the_driver_does_not_drain_fills_to_one_short_and_then_refuses() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     let accepted = (0..usize::from(RECEIVE_ENTRIES) + 4)
         .filter(|&k| network_interface_controller.wire_in(&frame(64, k as u8)))
         .count();
     assert_eq!(accepted, usize::from(RECEIVE_ENTRIES - 1));
     // Draining one makes room for exactly one more.
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
-    assert!(
-        network_interface_controller
-            .with(|r, t| data_plane.receive(r, t, &mut out))
-            .is_some()
-    );
+    assert!(data_plane.receive(&mut out).is_some());
     assert!(network_interface_controller.wire_in(&frame(64, 0xee)));
     assert!(!network_interface_controller.wire_in(&frame(64, 0xef)));
 }
@@ -83,16 +82,12 @@ fn a_ring_the_driver_does_not_drain_fills_to_one_short_and_then_refuses() {
 fn a_bad_frame_is_dropped_and_counted_without_stalling_the_ring() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     network_interface_controller.wire_in_with_error(&frame(64, 1));
     let good = frame(80, 9);
     network_interface_controller.wire_in(&good);
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
-    let n = network_interface_controller
-        .with(|r, t| data_plane.receive(r, t, &mut out))
-        .unwrap();
+    let n = data_plane.receive(&mut out).unwrap();
     assert_eq!(&out[..n], &good[..]);
     assert_eq!(data_plane.dropped(), 1);
 }
@@ -103,23 +98,16 @@ fn a_bad_frame_is_dropped_and_counted_without_stalling_the_ring() {
 fn a_ring_full_of_error_frames_is_consumed_in_one_call_and_the_next_good_frame_arrives() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
     for k in 0..usize::from(RECEIVE_ENTRIES - 1) {
         assert!(network_interface_controller.wire_in_with_error(&frame(64, k as u8)));
     }
-    assert_eq!(
-        network_interface_controller.with(|r, t| data_plane.receive(r, t, &mut out)),
-        None
-    );
+    assert_eq!(data_plane.receive(&mut out), None);
     assert_eq!(data_plane.dropped(), u32::from(RECEIVE_ENTRIES - 1));
     let good = frame(90, 3);
     assert!(network_interface_controller.wire_in(&good));
-    let n = network_interface_controller
-        .with(|r, t| data_plane.receive(r, t, &mut out))
-        .unwrap();
+    let n = data_plane.receive(&mut out).unwrap();
     assert_eq!(&out[..n], &good[..]);
 }
 
@@ -165,7 +153,14 @@ impl ErrorFrameStorm {
     }
 }
 
-impl DirectMemoryAccessRegion for ErrorFrameStorm {
+// SAFETY: no device reads or writes this vector: the storm is the device, and it acts only inside
+// these methods, so nothing else touches the memory, which lives as long as the value.
+#[allow(unsafe_code)]
+unsafe impl DirectMemoryAccessRegion for ErrorFrameStorm {
+    fn bus_address(&self) -> u64 {
+        PHYSICAL_ADDRESS
+    }
+
     fn read_u64(&self, offset: u64) -> u64 {
         let at = offset as usize;
         u64::from_le_bytes(self.bytes[at..at + 8].try_into().unwrap())
@@ -205,27 +200,23 @@ impl Tails for NoTails {
 fn an_error_frame_storm_ends_one_receive_call_at_its_budget() {
     let entries = usize::from(RECEIVE_ENTRIES);
     let mut storm = ErrorFrameStorm::new(4 * entries);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
+    let mut rings = data_plane::Rings::new();
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
-    assert_eq!(data_plane.receive(&mut storm, &mut NoTails, &mut out), None);
-    assert_eq!(data_plane.dropped(), u32::from(RECEIVE_ENTRIES));
-    assert_eq!(data_plane.receive(&mut storm, &mut NoTails, &mut out), None);
-    assert_eq!(data_plane.dropped(), 2 * u32::from(RECEIVE_ENTRIES));
+    assert_eq!(rings.receive(&mut storm, &mut NoTails, &mut out), None);
+    assert_eq!(rings.dropped, u32::from(RECEIVE_ENTRIES));
+    assert_eq!(rings.receive(&mut storm, &mut NoTails, &mut out), None);
+    assert_eq!(rings.dropped, 2 * u32::from(RECEIVE_ENTRIES));
 }
 
 #[test]
 fn transmitted_frames_leave_in_order_and_the_ring_is_reclaimed() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     let mut sent = Vec::new();
     for k in 0..(3 * TRANSMIT_ENTRIES as usize) {
         let f = frame(42 + k, k as u8);
-        network_interface_controller
-            .with(|r, t| data_plane.transmit(r, t, &f))
-            .unwrap();
+        data_plane.transmit(&f).unwrap();
         sent.push(f);
         network_interface_controller.step();
     }
@@ -236,20 +227,13 @@ fn transmitted_frames_leave_in_order_and_the_ring_is_reclaimed() {
 fn a_full_transmit_ring_refuses_rather_than_overwriting_an_owned_descriptor() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     for k in 0..usize::from(TRANSMIT_ENTRIES - 1) {
-        network_interface_controller
-            .with(|r, t| data_plane.transmit(r, t, &frame(60, k as u8)))
-            .unwrap();
+        data_plane.transmit(&frame(60, k as u8)).unwrap();
     }
-    assert_eq!(
-        network_interface_controller.with(|r, t| data_plane.transmit(r, t, &frame(60, 0))),
-        Err(TransmitError::Full)
-    );
+    assert_eq!(data_plane.transmit(&frame(60, 0)), Err(TransmitError::Full));
     network_interface_controller.step();
-    assert!(network_interface_controller.with(|r, _| data_plane.can_transmit(r)));
+    assert!(data_plane.can_transmit());
     assert_eq!(
         network_interface_controller.wire_out().len(),
         usize::from(TRANSMIT_ENTRIES - 1)
@@ -263,42 +247,25 @@ fn a_full_transmit_ring_refuses_rather_than_overwriting_an_owned_descriptor() {
 fn after_a_reclaim_the_ring_is_full_at_one_fewer_than_its_descriptors() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
-    network_interface_controller
-        .with(|r, t| data_plane.transmit(r, t, &frame(60, 0)))
-        .unwrap();
+    let mut data_plane = started(&mut network_interface_controller);
+    data_plane.transmit(&frame(60, 0)).unwrap();
     network_interface_controller.step();
     assert_eq!(network_interface_controller.wire_out().len(), 1);
     for k in 1..usize::from(TRANSMIT_ENTRIES) {
-        network_interface_controller
-            .with(|r, t| data_plane.transmit(r, t, &frame(60, k as u8)))
-            .unwrap();
+        data_plane.transmit(&frame(60, k as u8)).unwrap();
     }
-    assert!(!network_interface_controller.with(|r, _| data_plane.can_transmit(r)));
-    assert_eq!(
-        network_interface_controller.with(|r, t| data_plane.transmit(r, t, &frame(60, 0))),
-        Err(TransmitError::Full)
-    );
+    assert!(!data_plane.can_transmit());
+    assert_eq!(data_plane.transmit(&frame(60, 0)), Err(TransmitError::Full));
 }
 
 #[test]
 fn a_frame_of_no_length_or_too_much_is_refused() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
+    assert_eq!(data_plane.transmit(&[]), Err(TransmitError::BadLength));
     assert_eq!(
-        network_interface_controller.with(|r, t| data_plane.transmit(r, t, &[])),
-        Err(TransmitError::BadLength)
-    );
-    assert_eq!(
-        network_interface_controller.with(|r, t| data_plane.transmit(
-            r,
-            t,
-            &[0; MAXIMUM_FRAME_BYTES + 1]
-        )),
+        data_plane.transmit(&[0; MAXIMUM_FRAME_BYTES + 1]),
         Err(TransmitError::BadLength)
     );
 }
@@ -444,8 +411,7 @@ fn start_holds_the_last_receive_slot_back_and_clears_a_stale_transmit_ring() {
             r.write_u64(layout::transmit_descriptor(i) + 8, u64::MAX);
         }
     });
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let _data_plane = started(&mut network_interface_controller);
     network_interface_controller.with(|r, _| {
         assert_eq!(
             r.read_u64(layout::receive_descriptor(RECEIVE_ENTRIES - 1) + 8),
@@ -467,15 +433,11 @@ fn start_holds_the_last_receive_slot_back_and_clears_a_stale_transmit_ring() {
 fn the_receive_cursor_names_the_next_slot_and_wraps() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
     for k in 1..=usize::from(RECEIVE_ENTRIES) + 2 {
         assert!(network_interface_controller.wire_in(&frame(64, k as u8)));
-        network_interface_controller
-            .with(|r, t| data_plane.receive(r, t, &mut out))
-            .unwrap();
+        data_plane.receive(&mut out).unwrap();
         assert_eq!(
             usize::from(data_plane.receive_cursor()),
             k % usize::from(RECEIVE_ENTRIES)
@@ -489,25 +451,16 @@ fn the_receive_cursor_names_the_next_slot_and_wraps() {
 fn the_largest_frame_is_sent_and_a_full_ring_says_so_in_advance() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
-    assert!(network_interface_controller.with(|r, _| data_plane.can_transmit(r)));
-    network_interface_controller
-        .with(|r, t| data_plane.transmit(r, t, &frame(MAXIMUM_FRAME_BYTES, 1)))
-        .unwrap();
+    let mut data_plane = started(&mut network_interface_controller);
+    assert!(data_plane.can_transmit());
+    data_plane.transmit(&frame(MAXIMUM_FRAME_BYTES, 1)).unwrap();
     for k in 1..usize::from(TRANSMIT_ENTRIES - 1) {
-        assert!(
-            network_interface_controller.with(|r, _| data_plane.can_transmit(r)),
-            "{k}"
-        );
-        network_interface_controller
-            .with(|r, t| data_plane.transmit(r, t, &frame(60, k as u8)))
-            .unwrap();
+        assert!(data_plane.can_transmit(), "{k}");
+        data_plane.transmit(&frame(60, k as u8)).unwrap();
     }
-    assert!(!network_interface_controller.with(|r, _| data_plane.can_transmit(r)));
+    assert!(!data_plane.can_transmit());
     network_interface_controller.step();
-    assert!(network_interface_controller.with(|r, _| data_plane.can_transmit(r)));
+    assert!(data_plane.can_transmit());
     assert_eq!(
         network_interface_controller.wire_out()[0].len(),
         MAXIMUM_FRAME_BYTES
@@ -520,35 +473,25 @@ fn the_largest_frame_is_sent_and_a_full_ring_says_so_in_advance() {
 fn a_second_start_after_a_reset_receives_and_transmits_from_slot_0() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
     for k in 0..3u8 {
         assert!(network_interface_controller.wire_in(&frame(64, k)));
-        network_interface_controller
-            .with(|r, t| data_plane.receive(r, t, &mut out))
-            .unwrap();
-        network_interface_controller
-            .with(|r, t| data_plane.transmit(r, t, &frame(60, k)))
-            .unwrap();
+        data_plane.receive(&mut out).unwrap();
+        data_plane.transmit(&frame(60, k)).unwrap();
     }
     assert_ne!(data_plane.receive_cursor(), 0);
     network_interface_controller::stop(&mut network_interface_controller).unwrap();
     network_interface_controller::soft_reset(&mut network_interface_controller).unwrap();
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    network_interface_controller.program_rings_and_start();
+    data_plane.start().unwrap();
     assert_eq!(data_plane.receive_cursor(), 0);
     let good = frame(70, 0x40);
     assert!(network_interface_controller.wire_in(&good));
-    let n = network_interface_controller
-        .with(|r, t| data_plane.receive(r, t, &mut out))
-        .unwrap();
+    let n = data_plane.receive(&mut out).unwrap();
     assert_eq!(&out[..n], &good[..]);
     let sent_before = network_interface_controller.wire_out().len();
-    network_interface_controller
-        .with(|r, t| data_plane.transmit(r, t, &frame(61, 0x50)))
-        .unwrap();
+    data_plane.transmit(&frame(61, 0x50)).unwrap();
     network_interface_controller.step();
     let sent = network_interface_controller.wire_out();
     assert_eq!(sent.len(), sent_before + 1);
@@ -561,22 +504,18 @@ fn a_second_start_after_a_reset_receives_and_transmits_from_slot_0() {
 fn is_frame_waiting_reads_the_next_descriptor_and_takes_nothing() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
-    assert!(!network_interface_controller.with(|r, _| data_plane.is_frame_waiting(r)));
+    assert!(!data_plane.is_frame_waiting());
     let good = frame(64, 7);
     assert!(network_interface_controller.wire_in(&good));
-    assert!(network_interface_controller.with(|r, _| data_plane.is_frame_waiting(r)));
-    assert!(network_interface_controller.with(|r, _| data_plane.is_frame_waiting(r)));
-    let n = network_interface_controller
-        .with(|r, t| data_plane.receive(r, t, &mut out))
-        .unwrap();
+    assert!(data_plane.is_frame_waiting());
+    assert!(data_plane.is_frame_waiting());
+    let n = data_plane.receive(&mut out).unwrap();
     assert_eq!(&out[..n], &good[..]);
-    assert!(!network_interface_controller.with(|r, _| data_plane.is_frame_waiting(r)));
+    assert!(!data_plane.is_frame_waiting());
     assert!(network_interface_controller.wire_in_with_error(&frame(64, 8)));
-    assert!(network_interface_controller.with(|r, _| data_plane.is_frame_waiting(r)));
+    assert!(data_plane.is_frame_waiting());
 }
 
 /// A frame longer than the room the caller offers is dropped and counted apart from bad frames,
@@ -585,37 +524,24 @@ fn is_frame_waiting_reads_the_next_descriptor_and_takes_nothing() {
 fn a_frame_longer_than_the_offered_room_is_dropped_and_counted_apart() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
-    network_interface_controller.program_rings_and_start(PHYSICAL_ADDRESS);
-    let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
-    network_interface_controller.with(|r, t| data_plane.start(r, t));
+    let mut data_plane = started(&mut network_interface_controller);
     let mut short = vec![0u8; 64];
     assert!(network_interface_controller.wire_in(&frame(100, 1)));
-    assert_eq!(
-        network_interface_controller.with(|r, t| data_plane.receive(r, t, &mut short)),
-        None
-    );
+    assert_eq!(data_plane.receive(&mut short), None);
     assert_eq!(data_plane.dropped(), 1);
     assert_eq!(data_plane.dropped_for_lack_of_room(), 1);
     assert!(network_interface_controller.wire_in_with_error(&frame(64, 2)));
-    assert_eq!(
-        network_interface_controller.with(|r, t| data_plane.receive(r, t, &mut short)),
-        None
-    );
+    assert_eq!(data_plane.receive(&mut short), None);
     assert_eq!(data_plane.dropped(), 2);
     assert_eq!(data_plane.dropped_for_lack_of_room(), 1);
     let good = frame(60, 3);
     assert!(network_interface_controller.wire_in(&good));
-    let n = network_interface_controller
-        .with(|r, t| data_plane.receive(r, t, &mut short))
-        .unwrap();
+    let n = data_plane.receive(&mut short).unwrap();
     assert_eq!(&short[..n], &good[..]);
     assert_eq!(data_plane.dropped_for_lack_of_room(), 1);
     for seed in 4..6 {
         assert!(network_interface_controller.wire_in(&frame(200, seed)));
-        assert_eq!(
-            network_interface_controller.with(|r, t| data_plane.receive(r, t, &mut short)),
-            None
-        );
+        assert_eq!(data_plane.receive(&mut short), None);
     }
     assert_eq!(data_plane.dropped(), 4);
     assert_eq!(data_plane.dropped_for_lack_of_room(), 3);
@@ -651,4 +577,287 @@ fn a_link_holds_its_speed_and_duplex_and_each_speed_answers_its_rate() {
     assert_eq!(full.speed, Speed::Thousand);
     assert!(full.full_duplex);
     assert_ne!(half, full);
+}
+
+/// Both channels' start bits.
+fn channels_started(network_interface_controller: &NetworkInterfaceController) -> (bool, bool) {
+    (
+        network_interface_controller.register(registers::CHANNEL_TRANSMIT_CONTROL_REGISTER)
+            & registers::CHANNEL_TRANSMIT_CONTROL_START_TRANSMISSION
+            != 0,
+        network_interface_controller.register(registers::CHANNEL_RECEIVE_CONTROL_REGISTER)
+            & registers::CHANNEL_RECEIVE_CONTROL_START_RECEIVE
+            != 0,
+    )
+}
+
+/// Each ring's tail equals its base: the device owns no descriptor in either ring.
+fn rings_are_empty(network_interface_controller: &NetworkInterfaceController) -> bool {
+    let n = network_interface_controller;
+    n.register(registers::CHANNEL_TRANSMIT_DESCRIPTOR_TAIL_POINTER_REGISTER)
+        == n.register(
+            registers::CHANNEL_TRANSMIT_DESCRIPTOR_LIST_BASE_PHYSICAL_ADDRESS_LOW_REGISTER,
+        )
+        && n.register(registers::CHANNEL_RECEIVE_DESCRIPTOR_TAIL_POINTER_REGISTER)
+            == n.register(
+                registers::CHANNEL_RECEIVE_DESCRIPTOR_LIST_BASE_PHYSICAL_ADDRESS_LOW_REGISTER,
+            )
+}
+
+/// Dropping a started data plane stops both channels before it lets the region go, and leaves
+/// both rings empty, so a device restarted on those registers finds nothing to fetch.
+#[test]
+fn dropping_a_started_data_plane_stops_the_device_before_releasing_the_region() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    let mut data_plane = started(&mut network_interface_controller);
+    data_plane.transmit(&frame(60, 1)).unwrap();
+    assert_eq!(
+        channels_started(&network_interface_controller),
+        (true, true)
+    );
+    assert!(!rings_are_empty(&network_interface_controller));
+    assert_eq!(network_interface_controller.region_handles(), 2);
+    drop(data_plane);
+    assert_eq!(
+        channels_started(&network_interface_controller),
+        (false, false)
+    );
+    assert!(rings_are_empty(&network_interface_controller));
+    assert_eq!(network_interface_controller.region_handles(), 1);
+}
+
+/// A channel that never reports itself stopped makes the drop leak the region rather than
+/// release memory the device may still write.
+#[test]
+fn a_device_that_does_not_stop_makes_the_drop_leak_the_region() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    let data_plane = started(&mut network_interface_controller);
+    network_interface_controller.ignore_stops();
+    drop(data_plane);
+    assert_eq!(network_interface_controller.region_handles(), 2);
+}
+
+/// `stop` hands the region and the channel back with both channels stopped and the rings empty.
+#[test]
+fn stop_returns_the_region_and_channel_with_the_device_stopped() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    let data_plane = started(&mut network_interface_controller);
+    let (region, channel) = data_plane.stop().ok().unwrap();
+    assert_eq!(
+        channels_started(&network_interface_controller),
+        (false, false)
+    );
+    assert!(rings_are_empty(&network_interface_controller));
+    assert_eq!(region.bus_address(), PHYSICAL_ADDRESS);
+    // The parts start again as a new data plane.
+    network_interface_controller.program_rings_and_start();
+    let mut data_plane = DataPlane::new(region, channel);
+    data_plane.start().unwrap();
+    data_plane.transmit(&frame(60, 2)).unwrap();
+    network_interface_controller.step();
+    assert_eq!(network_interface_controller.wire_out(), vec![frame(60, 2)]);
+}
+
+/// A `stop` that cannot stop the device keeps the parts and gives the data plane back, which no
+/// longer runs.
+#[test]
+fn a_stop_that_times_out_gives_the_data_plane_back_still_owning_the_parts() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    let data_plane = started(&mut network_interface_controller);
+    network_interface_controller.ignore_stops();
+    let mut data_plane = data_plane.stop().err().unwrap();
+    assert_eq!(
+        data_plane.transmit(&frame(60, 3)),
+        Err(TransmitError::NotStarted)
+    );
+    assert_eq!(network_interface_controller.region_handles(), 2);
+    drop(data_plane);
+    assert_eq!(network_interface_controller.region_handles(), 2);
+}
+
+/// Registers that name another region refuse the start and leave the device alone: the data
+/// plane writes nothing, and its drop writes nothing either.
+#[test]
+fn a_start_over_rings_elsewhere_is_refused_and_touches_nothing() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    network_interface_controller.program_rings_and_start();
+    network_interface_controller.set_register(
+        registers::CHANNEL_RECEIVE_DESCRIPTOR_LIST_BASE_PHYSICAL_ADDRESS_LOW_REGISTER,
+        0x1000,
+    );
+    let receive_tail = network_interface_controller.receive_tail();
+    let mut data_plane = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(data_plane.start(), Err(StartError::RingsElsewhere));
+    assert_eq!(
+        data_plane.transmit(&frame(60, 4)),
+        Err(TransmitError::NotStarted)
+    );
+    let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
+    assert_eq!(data_plane.receive(&mut out), None);
+    assert!(!data_plane.is_frame_waiting());
+    assert!(!data_plane.can_transmit());
+    drop(data_plane);
+    assert_eq!(
+        channels_started(&network_interface_controller),
+        (true, true)
+    );
+    assert_eq!(network_interface_controller.receive_tail(), receive_tail);
+    assert_eq!(network_interface_controller.region_handles(), 1);
+}
+
+/// A device that will not stop refuses the start, and the drop then leaks the region, since the
+/// start had found the registers naming it.
+#[test]
+fn a_start_on_a_device_that_will_not_stop_is_refused_and_the_region_is_kept() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    network_interface_controller.program_rings_and_start();
+    network_interface_controller.ignore_stops();
+    let mut data_plane = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
+    assert_eq!(
+        data_plane.transmit(&frame(60, 5)),
+        Err(TransmitError::NotStarted)
+    );
+    drop(data_plane);
+    assert_eq!(network_interface_controller.region_handles(), 2);
+}
+
+/// A data plane that never started gives its parts straight back and its drop writes nothing.
+#[test]
+fn a_data_plane_never_started_stops_at_once() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    network_interface_controller.program_rings_and_start();
+    network_interface_controller.ignore_stops();
+    let data_plane = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert!(data_plane.stop().is_ok());
+    assert_eq!(
+        channels_started(&network_interface_controller),
+        (true, true)
+    );
+    assert_eq!(network_interface_controller.region_handles(), 1);
+}
+
+/// A controller configured and never started has nothing to stop: the start does not wait for
+/// channels that were not running, so it succeeds even on a device that never reports a stop.
+#[test]
+fn a_start_on_channels_never_started_does_not_wait_for_them_to_stop() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    network_interface_controller.program_rings();
+    network_interface_controller.ignore_stops();
+    let mut data_plane = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(data_plane.start(), Ok(()));
+    assert_eq!(
+        channels_started(&network_interface_controller),
+        (true, true)
+    );
+}
+
+/// A channel that takes a few looks to report itself stopped is waited for, not refused.
+#[test]
+fn a_channel_slow_to_stop_is_waited_for() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    network_interface_controller.program_rings_and_start();
+    network_interface_controller.set_stop_reads(5);
+    let mut data_plane = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(data_plane.start(), Ok(()));
+    drop(data_plane);
+    assert_eq!(
+        channels_started(&network_interface_controller),
+        (false, false)
+    );
+    assert_eq!(network_interface_controller.region_handles(), 1);
+}
+
+/// A channel that did not stop stays awaited even after something sets its start bit again: the
+/// next start waits for it as both a channel to stop now and one that never stopped.
+#[test]
+fn a_channel_restarted_after_a_failed_stop_is_still_awaited() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    network_interface_controller.program_rings_and_start();
+    network_interface_controller.ignore_stops();
+    let mut data_plane = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
+    for (control, start) in [
+        (
+            registers::CHANNEL_TRANSMIT_CONTROL_REGISTER,
+            registers::CHANNEL_TRANSMIT_CONTROL_START_TRANSMISSION,
+        ),
+        (
+            registers::CHANNEL_RECEIVE_CONTROL_REGISTER,
+            registers::CHANNEL_RECEIVE_CONTROL_START_RECEIVE,
+        ),
+    ] {
+        let value = network_interface_controller.register(control);
+        network_interface_controller.set_register(control, value | start);
+    }
+    assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
+}
+
+/// Ring registers that differ from the region only in their high words still name other
+/// memory, and the start refuses them.
+#[test]
+fn a_start_over_rings_elsewhere_in_the_high_word_is_refused() {
+    for high in [
+        registers::CHANNEL_TRANSMIT_DESCRIPTOR_LIST_BASE_PHYSICAL_ADDRESS_HIGH_REGISTER,
+        registers::CHANNEL_RECEIVE_DESCRIPTOR_LIST_BASE_PHYSICAL_ADDRESS_HIGH_REGISTER,
+    ] {
+        let mut network_interface_controller =
+            NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+        network_interface_controller.program_rings_and_start();
+        network_interface_controller.set_register(high, 1);
+        let mut data_plane = DataPlane::new(
+            network_interface_controller.region(),
+            network_interface_controller.channel(),
+        );
+        assert_eq!(data_plane.start(), Err(StartError::RingsElsewhere));
+    }
+}
+
+/// A receive channel that will not stop refuses the start even when the transmit channel was
+/// not running: each channel is waited for on its own.
+#[test]
+fn a_receive_channel_that_will_not_stop_refuses_the_start_alone() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    network_interface_controller.program_rings_and_start();
+    network_interface_controller.ignore_stops();
+    let transmit =
+        network_interface_controller.register(registers::CHANNEL_TRANSMIT_CONTROL_REGISTER);
+    network_interface_controller.set_register(
+        registers::CHANNEL_TRANSMIT_CONTROL_REGISTER,
+        transmit & !registers::CHANNEL_TRANSMIT_CONTROL_START_TRANSMISSION,
+    );
+    let mut data_plane = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
 }

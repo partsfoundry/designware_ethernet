@@ -9,11 +9,14 @@
 # compiler cannot check says what. A | whose operand is a public field or the argument of a public
 # function is killed by a test instead, since nothing bounds what a caller passes.
 #
-# Census of the last full run: 837 mutants, of which 745 were caught, 26 did not build and 66
-# survived. Each of the 66 survivors falls under one of the 64 lines below.
+# Census of the last full run: 913 mutants, of which 810 were caught, 34 did not build and 69
+# survived. Each of the 69 survivors falls under one of the 67 lines below.
 
-src/cache_coherence.rs:46 # the set bit 0x40 and the counter masked to 0x3f share no bit (PROBE_PAYLOAD_SET_BIT_AND_COUNTER_DO_NOT_OVERLAP)
-src/data_plane.rs:258 # the layout functions reduce the index modulo the ring, so the sum and its remainder name the same entry
+src/cache_coherence.rs:47 # the set bit 0x40 and the counter masked to 0x3f share no bit (PROBE_PAYLOAD_SET_BIT_AND_COUNTER_DO_NOT_OVERLAP)
+src/data_plane.rs:192 # the high word shifted past bit 31 and a 32-bit low word share no bit
+src/data_plane.rs:398 # stop_channels has just written this start bit clear, so the read value and the bit share no bit
+src/data_plane.rs:403 # stop_channels has just written this start bit clear, so the read value and the bit share no bit
+src/data_plane.rs:611 # the layout functions reduce the index modulo the ring, so the sum and its remainder name the same entry
 src/descriptor.rs:117 # share no bit (asserted beside it, RECEIVE_DESCRIPTOR_SET_BITS_DO_NOT_OVERLAP)
 src/descriptor.rs:118 # share no bit (asserted beside it, RECEIVE_DESCRIPTOR_SET_BITS_DO_NOT_OVERLAP)
 src/descriptor.rs:146 # share no bit (asserted beside it, TRANSMIT_DESCRIPTOR_BITS_DO_NOT_OVERLAP)
@@ -47,26 +50,26 @@ src/motorcomm_physical_layer_device.rs:650 # the two delay fields share no bit a
 src/motorcomm_physical_layer_device.rs:662 # share no bit (asserted below it, REDUCED_GIGABIT_MEDIA_INDEPENDENT_INTERFACE_DELAY_AND_DRIVE_FIELDS_DO_NOT_OVERLAP)
 src/motorcomm_physical_layer_device.rs:665 # a value shifted to bit 12 or 13 and a two-bit value shifted to bits 5:4 share no bit for every u16
 src/motorcomm_physical_layer_device.rs:666 # a value shifted to bit 12 or 13 and a two-bit value shifted to bits 5:4 share no bit for every u16
-src/network_interface_controller.rs:89 # at field 11 both arms give 11
-src/network_interface_controller.rs:246 # share no bit (asserted beside it, RECEIVE_QUEUE_MODE_FIELDS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:291 # share no bit (asserted beside it, TRANSMIT_QUEUE_MODE_FIELDS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:341 # two fields each taken through its own mask, and the masks share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:92 # at field 11 both arms give 11
+src/network_interface_controller.rs:249 # share no bit (asserted beside it, RECEIVE_QUEUE_MODE_FIELDS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:294 # share no bit (asserted beside it, TRANSMIT_QUEUE_MODE_FIELDS_DO_NOT_OVERLAP)
 src/network_interface_controller.rs:344 # two fields each taken through its own mask, and the masks share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:370 # the field was cleared from the word read back and the value is taken through the same mask, so they share no bit for every input
-src/network_interface_controller.rs:373 # share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:380 # share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:384 # the field was cleared from the word read back and the value is taken through the same mask, so they share no bit for every input
-src/network_interface_controller.rs:387 # share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:394 # RECEIVE_RING is zero (asserted in layout.rs), so adding and subtracting it agree
-src/network_interface_controller.rs:513 # the pause time and the enable share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:598 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:599 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:600 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:605 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:617 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:618 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:619 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:620 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:347 # two fields each taken through its own mask, and the masks share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:373 # the field was cleared from the word read back and the value is taken through the same mask, so they share no bit for every input
+src/network_interface_controller.rs:376 # share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:383 # share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:387 # the field was cleared from the word read back and the value is taken through the same mask, so they share no bit for every input
+src/network_interface_controller.rs:390 # share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:399 # RECEIVE_RING is zero (asserted in layout.rs), so adding and subtracting it agree
+src/network_interface_controller.rs:541 # the pause time and the enable share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:626 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:627 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:628 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:633 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:645 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:646 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:647 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:648 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
 src/registers.rs:28 # 1 << 0 and 1 >> 0 are both 1
 src/registers.rs:94 # 1 << 0 and 1 >> 0 are both 1
 src/registers.rs:102 # 1 << 0 and 1 >> 0 are both 1

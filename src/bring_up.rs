@@ -14,27 +14,33 @@
 //! device can follow as an addition.
 
 use crate::cache_coherence::{self, Observation, Verdict};
+use crate::data_plane::{Rings, stop_channels};
 use crate::link::{Link, Speed};
 use crate::motorcomm_physical_layer_device::{self, Settings, SettingsSource};
 use crate::network_interface_controller::{
     self as controller, BusConfiguration, Identity, StationMacAddress,
 };
-use crate::{
-    DataPlane, DirectMemoryAccessRegion, Hardware, Tails, layout, management_data_io, registers,
-};
+use crate::{DirectMemoryAccessRegion, Hardware, Tails, layout, management_data_io, registers};
 
 /// **What the bring-up drives**: the controller's register window (the [`Hardware`] it is), its
 /// DMA region with the tail registers beside it, and a clock. A kernel half implements it over its
 /// mappings of the window and the region; the host tests implement it with `simulator`.
 ///
 /// What an implementation guarantees: the [`Hardware`], [`DirectMemoryAccessRegion`] and
-/// [`Tails`] contracts, each for its part. The region [`Port::with_region`] lends is the
-/// [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`] at [`Inputs::region_physical_address`], and its
-/// tails are this controller's channel 0 tail registers. The clock never goes backwards.
+/// [`Tails`] contracts, each for its part. The region [`Port::with_region`] lends is the same
+/// memory, at the same bus address, on every call, and its tails are this controller's channel 0
+/// tail registers. The clock never goes backwards.
+///
+/// The region is lent for one call but the device holds it across calls: the bring-up posts
+/// descriptors in one [`Port::with_region`] call and the device writes them back after it
+/// returns. So the [`DirectMemoryAccessRegion`] promises the lent region's `unsafe impl` makes
+/// cover the memory for as long as the port lives, not only while the lent value does.
 ///
 /// What the crate guarantees: it never holds the region past one [`Port::with_region`] call, and
 /// it reads the clock only to bound its waits and to report how long they took, so a coarse clock
-/// makes those figures coarse and breaks nothing.
+/// makes those figures coarse and breaks nothing. The bring-up stops the DMA it started before it
+/// returns, refusal or not: the probe's channels are stopped and the controller reset before its
+/// verdict is acted on, and a success leaves both rings empty.
 ///
 /// What may be assumed: what [`Hardware`] may assume, the clocks, resets and interface select
 /// already up.
@@ -64,8 +70,6 @@ pub trait Port: Hardware {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Inputs {
-    /// The DMA region's physical base, which descriptors name.
-    pub region_physical_address: u64,
     /// How the controller's DMA meets the system bus on this board: the `snps,*` properties of
     /// the port's node and its `snps,axi-config` node. Both the coherence probe and the real
     /// configuration program it.
@@ -91,17 +95,16 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// The inputs every port needs: the DMA region's physical base, the bus configuration, and the
-    /// physical layer device's MDIO address and board settings. The station address starts as
+    /// The inputs every port needs: the bus configuration, and the physical layer device's MDIO
+    /// address and board settings. The region's bus address is the region's own
+    /// ([`DirectMemoryAccessRegion::bus_address`]). The station address starts as
     /// `None`, so the bring-up takes the one the controller's registers hold.
     pub const fn new(
-        region_physical_address: u64,
         bus_configuration: BusConfiguration,
         physical_layer_device_bus_address: u8,
         physical_layer_device: Settings,
     ) -> Inputs {
         Inputs {
-            region_physical_address,
             bus_configuration,
             station_mac_address: None,
             physical_layer_device_bus_address,
@@ -223,12 +226,12 @@ pub struct BroughtUp {
 /// use designware_ethernet::network_interface_controller::BusConfiguration;
 /// use designware_ethernet::{StationMacAddress, bring_up::bring_up_with_motorcomm_yt8531};
 ///
-/// fn start_port(port: &mut impl Port, region_physical_address: u64) -> Result<(), Error> {
+/// fn start_port(port: &mut impl Port) -> Result<(), Error> {
 ///     let mut bus = BusConfiguration::new(16, 16);
 ///     bus.management_data_io_clock_range = ClockRange::From250To300Megahertz;
 ///     let drive = (PadDriveStrength::Code(6), PadDriveStrength::Code(3));
 ///     let settings = Settings::new(0xa, false, 0xa, drive.0, drive.1, [true; 3], SettingsSource::VendorTree);
-///     let mut inputs = Inputs::new(region_physical_address, bus, 0, settings);
+///     let mut inputs = Inputs::new(bus, 0, settings);
 ///     inputs.station_mac_address = StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]);
 ///     let brought_up = bring_up_with_motorcomm_yt8531(port, &inputs, &mut Account::default())?;
 ///     // With no link (no cable), the rings are programmed and the controller is not started.
@@ -270,6 +273,11 @@ pub fn bring_up_with_motorcomm_yt8531(
     account.resets_microseconds[0] = controller::soft_reset(port).map_err(Error::Controller)?;
 
     let verdict = probe(port, &id, inputs, station, account)?;
+
+    // The probe left the controller in loopback with a used ring: stop it and reset it before
+    // acting on the verdict, so a refusal leaves no DMA running into the region.
+    let _ = controller::stop(port);
+    account.resets_microseconds[1] = controller::soft_reset(port).map_err(Error::Controller)?;
     let accepted = match verdict {
         Verdict::Coherent => true,
         Verdict::Inconclusive => inputs.accept_inconclusive_coherence,
@@ -279,18 +287,10 @@ pub fn bring_up_with_motorcomm_yt8531(
         return Err(Error::NotCoherent(verdict));
     }
 
-    // The probe left the controller in loopback with a used ring: reset it and start clean.
-    let _ = controller::stop(port);
-    account.resets_microseconds[1] = controller::soft_reset(port).map_err(Error::Controller)?;
     zero(port);
-    controller::configure(
-        port,
-        &id,
-        &inputs.bus_configuration,
-        inputs.region_physical_address,
-        station,
-    )
-    .map_err(Error::Controller)?;
+    let region = port.with_region(|r, _| r.bus_address());
+    controller::configure_at(port, &id, &inputs.bus_configuration, region, station)
+        .map_err(Error::Controller)?;
 
     let link = wait_for_link(port, inputs, account)?;
     Ok(BroughtUp {
@@ -398,20 +398,20 @@ fn probe(
     station: StationMacAddress,
     account: &mut Account,
 ) -> Result<Verdict, Error> {
-    let region = inputs.region_physical_address;
     zero(port);
-    controller::configure(port, id, &inputs.bus_configuration, region, station)
+    let region = port.with_region(|r, _| r.bus_address());
+    controller::configure_at(port, id, &inputs.bus_configuration, region, station)
         .map_err(Error::Controller)?;
     let loopback = Link {
         speed: Speed::Thousand,
         full_duplex: true,
     };
     controller::start(port, loopback, true);
-    let mut data_plane = DataPlane::new(region);
+    let mut rings = Rings::new();
     // A probe frame is a fixed 128 bytes, so `transmit` cannot refuse it for its length, and the
     // ring was just emptied, so it cannot be full; an error here would leave nothing to observe,
     // which `classify` reports as inconclusive.
-    let _ = port.with_region(|r, t| cache_coherence::prepare(&mut data_plane, r, t, station));
+    let _ = port.with_region(|r, t| cache_coherence::prepare(&mut rings, r, t, station));
     let started = port.now_microseconds();
     while !port.with_region(|r, _| cache_coherence::is_delivered(r))
         && port.now_microseconds().saturating_sub(started) < cache_coherence::WAIT_MICROSECONDS
@@ -420,6 +420,8 @@ fn probe(
     }
     let status = port.read(registers::CHANNEL_STATUS_REGISTER);
     let o = port.with_region(|r, _| cache_coherence::observe(r, station, status));
+    // Stopped here, and the controller reset after, whatever the verdict.
+    let _ = stop_channels(port, 0);
     let v = cache_coherence::classify(&o);
     account.coherence = Some((v, o));
     Ok(v)
@@ -453,7 +455,6 @@ mod tests {
 
     fn inputs() -> Inputs {
         Inputs {
-            region_physical_address: REGION,
             bus_configuration: BUS_CONFIGURATION,
             station_mac_address: Some(STATION),
             physical_layer_device_bus_address: 0,
@@ -536,6 +537,19 @@ mod tests {
         );
         assert!(account.coherence.is_some());
         assert_eq!(account.link, None);
+        // The refused port's DMA is stopped, so its region may go back to the caller.
+        for (control, start) in [
+            (
+                registers::CHANNEL_TRANSMIT_CONTROL_REGISTER,
+                registers::CHANNEL_TRANSMIT_CONTROL_START_TRANSMISSION,
+            ),
+            (
+                registers::CHANNEL_RECEIVE_CONTROL_REGISTER,
+                registers::CHANNEL_RECEIVE_CONTROL_START_RECEIVE,
+            ),
+        ] {
+            assert_eq!(p.register(control) & start, 0);
+        }
     }
 
     /// No tree address and registers reset to all ones: there is no address to take.
@@ -676,7 +690,7 @@ mod tests {
             Some((Verdict::Inconclusive, _))
         ));
         assert!(
-            !Inputs::new(REGION, BUS_CONFIGURATION, 0, PHYSICAL_LAYER_DEVICE_SETTINGS)
+            !Inputs::new(BUS_CONFIGURATION, 0, PHYSICAL_LAYER_DEVICE_SETTINGS)
                 .accept_inconclusive_coherence
         );
 

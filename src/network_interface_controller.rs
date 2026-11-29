@@ -9,7 +9,10 @@
 
 use crate::link::{Link, Speed};
 use crate::management_data_io::ClockRange;
-use crate::{BUFFER_BYTES, Hardware, RECEIVE_ENTRIES, TRANSMIT_ENTRIES, layout, registers};
+use crate::{
+    BUFFER_BYTES, DirectMemoryAccessRegion, Hardware, RECEIVE_ENTRIES, TRANSMIT_ENTRIES, layout,
+    registers,
+};
 
 /// Why the controller was not brought up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -388,8 +391,10 @@ fn program_channel_bursts(hardware: &mut impl Hardware, bus: &BusConfiguration) 
     );
 }
 
-/// Both descriptor rings: base, length and tail, each pointing at an empty ring.
-fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64) {
+/// Both descriptor rings of the region at bus address `region`: base, length and tail, each
+/// pointing at an empty ring. Writing a ring's base sends its channel back to the ring's first
+/// descriptor when it next starts.
+pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64) {
     let transmit_ring = region + layout::TRANSMIT_RING;
     let receive_ring = region + layout::RECEIVE_RING;
     hardware.write(
@@ -427,8 +432,9 @@ fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64) {
 }
 
 /// **Configure a controller just reset**, with nothing started: the DMA's bus mode, channel 0's
-/// burst lengths, buffer size, both rings at `region_physical_address` (heads and tails at the ring bases, so
-/// nothing is available until the data plane posts), both queues' modes, flow control, the
+/// burst lengths, buffer size, both rings at
+/// `region`'s bus address (heads and tails at the ring bases, so nothing is available until the
+/// data plane posts), both queues' modes, flow control, the
 /// receive queue enable, the station address and filter, and every interrupt masked.
 ///
 /// The queue memory sizes are the controller's own ([`Identity`]), not the tree's: the board's vendor tree
@@ -438,7 +444,7 @@ fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64) {
 ///
 /// # Errors
 ///
-/// [`Error::RegionOutOfReach`] when `region_physical_address` is past the controller's address
+/// [`Error::RegionOutOfReach`] when `region`'s bus address is past the controller's address
 /// width or the region straddles a 4 GiB boundary; no register is written then.
 ///
 /// # Examples
@@ -448,7 +454,17 @@ fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64) {
 ///
 /// ```
 /// use designware_ethernet::network_interface_controller::{BusConfiguration, Error, Identity, configure};
-/// use designware_ethernet::{Hardware, StationMacAddress};
+/// use designware_ethernet::{DirectMemoryAccessRegion, Hardware, StationMacAddress};
+/// struct Region(u64);
+/// // SAFETY: the stand-in controller below is no device and starts nothing, so nothing ever
+/// // reaches the memory this claims to be; every method touches nothing.
+/// unsafe impl DirectMemoryAccessRegion for Region {
+///     fn bus_address(&self) -> u64 { self.0 }
+///     fn read_u64(&self, _: u64) -> u64 { 0 }
+///     fn write_u64(&mut self, _: u64, _: u64) {}
+///     fn read_bytes(&self, _: u64, out: &mut [u8]) { out.fill(0) }
+///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
+/// }
 /// struct Zeroes;
 /// impl Hardware for Zeroes {
 ///     fn read(&mut self, _offset: u32) -> u32 { 0 }
@@ -459,13 +475,25 @@ fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64) {
 /// let id = Identity::read(&mut hardware);
 /// let station = StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
 /// let bus = BusConfiguration::new(16, 16);
-/// configure(&mut hardware, &id, &bus, 0x4000_0000, station).unwrap();
+/// configure(&mut hardware, &id, &bus, &Region(0x4000_0000), station).unwrap();
 /// assert!(matches!(
-///     configure(&mut hardware, &id, &bus, 0xffff_f000, station),
+///     configure(&mut hardware, &id, &bus, &Region(0xffff_f000), station),
 ///     Err(Error::RegionOutOfReach { .. })
 /// ));
 /// ```
 pub fn configure(
+    hardware: &mut impl Hardware,
+    id: &Identity,
+    bus: &BusConfiguration,
+    region: &impl DirectMemoryAccessRegion,
+    station_mac_address: StationMacAddress,
+) -> Result<(), Error> {
+    configure_at(hardware, id, bus, region.bus_address(), station_mac_address)
+}
+
+/// [`configure`] with the region given by its bus address, for the bring-up, which cannot hold
+/// the region beside the window.
+pub(crate) fn configure_at(
     hardware: &mut impl Hardware,
     id: &Identity,
     bus: &BusConfiguration,
@@ -819,7 +847,7 @@ mod tests {
         let mut network_interface_controller =
             NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
         let id = Identity::read(&mut network_interface_controller);
-        configure(
+        configure_at(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -981,7 +1009,7 @@ mod tests {
         let mut network_interface_controller =
             NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
         let id = Identity::read(&mut network_interface_controller);
-        configure(
+        configure_at(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -1086,7 +1114,7 @@ mod tests {
 
     fn configured(fill: u32, id: &Identity, bus: &BusConfiguration, region: u64) -> Seeded {
         let mut hardware = Seeded::new(fill);
-        configure(&mut hardware, id, bus, region, STATION_MAC_ADDRESS).unwrap();
+        configure_at(&mut hardware, id, bus, region, STATION_MAC_ADDRESS).unwrap();
         hardware
     }
 

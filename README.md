@@ -16,8 +16,8 @@ mainline device-tree spelling of the delays and drive currents. No test has touc
 yet: every test runs against a simulated controller. It is `no_std` and needs no allocator.
 
 It dereferences no pointer and touches no hardware. You supply register access through the
-`Hardware` trait, the DMA region through `DirectMemoryAccessRegion`, and the tail-pointer writes and
-barrier through `Tails`; the tests run all of it against a simulated controller. It does not support
+`Hardware` trait, the DMA region and the bus address the device sees it at through the `unsafe`
+trait `DirectMemoryAccessRegion`, and the tail-pointer writes and barrier through `Tails`; the tests run all of it against a simulated controller. It does not support
 the older 3.x GMAC (gigabit media access controller).
 
 `bring_up::bring_up_with_motorcomm_yt8531` runs the whole bring-up for a board whose physical
@@ -26,14 +26,26 @@ the functions of `network_interface_controller` and `management_data_io`, as tha
 
 ## EXAMPLES
 
-`DataPlane` runs the rings over a DMA region and tail-pointer writes you supply. Here the region
-is ordinary memory and the tails go nowhere, so nothing answers the frame:
+`DataPlane` owns a DMA region and the controller's DMA register page, and runs the rings over
+them. The region's type reports the bus address the device sees it at; its `unsafe impl` is the
+one `unsafe` a caller writes, and every call into the crate is safe. Dropping the data plane stops
+the device's DMA before the region is released. Here the region is ordinary memory at a made-up
+address and the registers only remember what was written, so nothing answers the frame:
 
 ```rust
-use designware_ethernet::{DataPlane, DirectMemoryAccessRegion, Tails, layout};
+use std::collections::BTreeMap;
+use designware_ethernet::network_interface_controller::{self as controller, BusConfiguration, Identity};
+use designware_ethernet::{
+    DataPlane, DirectMemoryAccessRegion, Hardware, StationMacAddress, Tails, layout,
+};
 
 struct Memory(Vec<u8>);
-impl DirectMemoryAccessRegion for Memory {
+// SAFETY: no device is at bus address 0x4000_0000 here, since the registers below are plain
+// memory: nothing but these methods reads or writes the vector, which lives as long as the value.
+unsafe impl DirectMemoryAccessRegion for Memory {
+    fn bus_address(&self) -> u64 {
+        0x4000_0000
+    }
     fn read_u64(&self, offset: u64) -> u64 {
         let mut bytes = [0; 8];
         self.read_bytes(offset, &mut bytes);
@@ -50,20 +62,44 @@ impl DirectMemoryAccessRegion for Memory {
     }
 }
 
-struct NoDevice;
-impl Tails for NoDevice {
-    fn set_receive_tail(&mut self, _tail_pointer_low_bits: u32) {}
-    fn set_transmit_tail(&mut self, _tail_pointer_low_bits: u32) {}
+/// Registers that remember what was written; the channel status register reads as every
+/// channel stopped.
+#[derive(Default)]
+struct Registers(BTreeMap<u32, u32>);
+impl Hardware for Registers {
+    fn read(&mut self, offset: u32) -> u32 {
+        if offset == 0x1160 {
+            return u32::MAX;
+        }
+        self.0.get(&offset).copied().unwrap_or(0)
+    }
+    fn write(&mut self, offset: u32, value: u32) {
+        self.0.insert(offset, value);
+    }
+    fn delay_microseconds(&mut self, _microseconds: u64) {}
+}
+impl Tails for Registers {
+    fn set_receive_tail(&mut self, tail_pointer_low_bits: u32) {
+        self.write(0x1128, tail_pointer_low_bits);
+    }
+    fn set_transmit_tail(&mut self, tail_pointer_low_bits: u32) {
+        self.write(0x1120, tail_pointer_low_bits);
+    }
     fn barrier(&mut self) {}
 }
 
-let mut region = Memory(vec![0; layout::DIRECT_MEMORY_ACCESS_REGION_BYTES as usize]);
-let mut tails = NoDevice;
-let mut data_plane = DataPlane::new(0x4000_0000); // the region's physical address
-data_plane.start(&mut region, &mut tails); // posts the receive buffers
-data_plane.transmit(&mut region, &mut tails, &[0xff; 60]).unwrap();
+let region = Memory(vec![0; layout::DIRECT_MEMORY_ACCESS_REGION_BYTES as usize]);
+let mut channel = Registers::default();
+let id = Identity::read(&mut channel);
+let station = StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
+// The kernel half configures the controller for this region; the data plane checks it did.
+controller::configure(&mut channel, &id, &BusConfiguration::new(16, 16), &region, station).unwrap();
+let mut data_plane = DataPlane::new(region, channel);
+data_plane.start().unwrap(); // posts the receive buffers and starts both channels
+data_plane.transmit(&[0xff; 60]).unwrap();
 let mut frame_buffer = [0u8; designware_ethernet::MAXIMUM_FRAME_BYTES];
-assert_eq!(data_plane.receive(&mut region, &mut tails, &mut frame_buffer), None);
+assert_eq!(data_plane.receive(&mut frame_buffer), None);
+drop(data_plane); // stops both channels, then releases the region
 ```
 
 ## What is proven
@@ -147,6 +183,13 @@ installed it. No feature flag is needed for any of these commands. The Kani proo
 - The crate reads no device tree and names no system-on-chip. Finding the port's node, its bus
   configuration and its physical layer device's properties, and the clocks, resets and interface
   select around the controller, are the caller's.
+- The data plane trusts its `Hardware` and `Tails` to be this controller's registers and to tell
+  the truth, as `virtio-drivers` trusts its safe `Transport`. A second driver of the same
+  controller, such as a second data plane or a caller restarting the DMA itself, can undo the stop
+  a dropped data plane makes; the crate cannot see one.
+- Stopping the DMA waits for the channel status register's process-stopped bits. That a
+  suspended channel raises them when its start bit is cleared is the databook's reading, not yet
+  seen on a device; a channel that never raises them makes a dropped data plane leak its region.
 - The API may still change until the driver built on it is complete.
 
 ## Minimum Rust version
