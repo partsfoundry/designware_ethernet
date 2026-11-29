@@ -13,45 +13,31 @@ use super::*;
 /// while the device still holds it, lets the device write memory Rust has given to something
 /// else. Its implementation is the one `unsafe` a caller writes; every call into the crate is safe.
 ///
-/// What the crate guarantees: offsets are bytes from the region's base. Every access lies inside
-/// [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`]: the Kani harnesses prove each descriptor and
-/// buffer offset inside its part of the region and each delivered frame inside its buffer. Every
-/// [`DirectMemoryAccessRegion::read_u64`] and [`DirectMemoryAccessRegion::write_u64`] offset is a
-/// multiple of 8. An implementation may still bound them (a mapped window, for example, that
-/// panics on an out-of-window offset rather than touching memory it was not given). A
-/// [`DataPlane`] that owns the region stops the device's DMA before it gives the region up
-/// ([`DataPlane`]'s section on dropping).
-///
-/// What may be assumed: device DMA is coherent with the CPU's caches, so an implementation does no
-/// cache maintenance. The bring-up measures it rather than assume it:
-/// [`cache_coherence`](crate::cache_coherence) runs once per bring-up, and a machine whose device
-/// DMA is not coherent is refused
-/// ([`bring_up::Error::NotCoherent`](crate::bring_up::Error::NotCoherent)) before any frame
-/// moves.
+/// What the crate guarantees: every offset is in bytes from the region's base, lies inside
+/// [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`] (the Kani harnesses prove it), and is a multiple
+/// of 8 for the `u64` methods. A [`DataPlane`] stops the device's DMA before it gives the region
+/// up. What may be assumed: device DMA is coherent with the CPU's caches, so an implementation does
+/// no cache maintenance; [`cache_coherence`](crate::cache_coherence) measures it once per bring-up
+/// and refuses a machine that is not coherent before any frame moves.
 ///
 /// # Safety
 ///
 /// An implementation promises, for every value of the type, for as long as the value lives:
 ///
 /// 1. **The reported bus address is where the device sees this memory.** For every offset below
-///    [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`], the controller's DMA reading or writing bus
-///    address `bus_address() + offset` reaches the byte the methods reach at `offset`.
+///    [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`], the controller's DMA at bus address
+///    `bus_address() + offset` reaches the byte the methods reach at `offset`, and
 ///    [`DirectMemoryAccessRegion::bus_address`] answers the same on every call.
-/// 2. **The memory is valid for the region's length**:
-///    [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`] bytes, readable and writable through the
-///    methods, and contiguous as the device sees it.
-/// 3. **No one else accesses the memory except through this trait.** Nothing but this trait's
-///    methods and the controller's DMA reads or writes it: no reference to it is held elsewhere,
-///    and no other mapping of it is used except through another value of a type that keeps these
-///    promises.
-/// 4. **It stays mapped for as long as the value lives.** Dropping the value may release the
-///    memory; nothing before that may.
+/// 2. **The memory is valid for the region's length**: that many bytes, readable and writable
+///    through the methods, and contiguous as the device sees it.
+/// 3. **No one else accesses the memory except through this trait.** Nothing but these methods and
+///    the controller's DMA reads or writes it, except through another value of a type that keeps
+///    these promises.
+/// 4. **It stays mapped for as long as the value lives.** Dropping the value may release it.
 /// 5. **Every method is a volatile access** (`core::ptr::read_volatile` and `write_volatile`, or a
 ///    copy built from them): a read is never served from an earlier one, and a write is never
-///    dropped or merged, because the device writes the memory and reads what the driver writes
-///    without the compiler seeing either. `&self` on the reads is a borrow of the mapping, not a
-///    promise that the memory does not change. Ordering against the device is
-///    [`Tails::barrier`]'s.
+///    dropped or merged. `&self` on the reads is a borrow of the mapping, not a promise that the
+///    memory does not change. Ordering against the device is [`Tails::barrier`]'s.
 ///
 /// An implementation over ordinary memory with a made-up address, as the README's example is,
 /// keeps the promises only because nothing at that address is a device.
@@ -211,7 +197,7 @@ fn rings_are_at(hardware: &mut impl Hardware, bus_address: u64) -> bool {
 
 /// **The data plane**: the region and the channel it owns, and the receive and transmit loop over
 /// them. Everything a network stack does to the device goes through this, so all of it runs on the
-/// host against a simulated device.
+/// host against a simulated device. The crate's example starts one, sends a frame and stops it.
 ///
 /// The data plane owns the DMA region `R` and the channel `C` (channel 0's DMA register page, as
 /// a [`Hardware`] and its [`Tails`]), and every call is safe: the one `unsafe` a caller writes is
@@ -233,70 +219,14 @@ fn rings_are_at(hardware: &mut impl Hardware, bus_address: u64) -> bool {
 /// nothing to fetch. If the controller never says the channels stopped, the data plane does not
 /// release the region: it leaks the region and the channel, which is sound, since memory the
 /// device may still write is never handed back. [`DataPlane::stop`] is the same stop with an
-/// answer: the region and the channel back, or the data plane back when the channels did not
-/// stop. A data plane that never started (no [`DataPlane::start`] got past its check of the ring
-/// registers) never gave the device anything, and drops without touching it.
-///
-/// `core::mem::forget` on a data plane leaks the region with it, which is sound for the same
-/// reason: the memory is never released while the device may reach it.
+/// answer. A data plane that never started (no [`DataPlane::start`] got past its check of the ring
+/// registers) never gave the device anything, and drops without touching it. `core::mem::forget`
+/// leaks the region too, which is sound for the same reason.
 ///
 /// What the data plane trusts: that its [`Hardware`] and [`Tails`] are this controller's registers
 /// and tell the truth, as `virtio-drivers` trusts its safe `Transport`. A second driver of the same
 /// controller (another data plane, or a caller who restarts the DMA itself) can undo every stop
 /// here; the crate cannot see one, and does not try.
-///
-/// # Examples
-///
-/// Start the rings, queue a frame, and poll. Here the region is ordinary memory at a made-up bus
-/// address and the channel is registers that only remember their values, so nothing answers:
-///
-/// ```
-/// use std::collections::BTreeMap;
-/// use designware_ethernet::network_interface_controller::{self as controller, BusConfiguration, Identity};
-/// use designware_ethernet::{
-///     DataPlane, DirectMemoryAccessRegion, Hardware, MAXIMUM_FRAME_BYTES, StationMacAddress, Tails,
-///     layout,
-/// };
-/// struct Memory(Vec<u8>);
-/// // SAFETY: no device is at bus address 0x4000_0000 here: the channel below is plain
-/// // registers, so nothing but these methods ever reads or writes the vector, which lives as long
-/// // as the value, and the copies are plain loads and stores of memory no device shares.
-/// unsafe impl DirectMemoryAccessRegion for Memory {
-///     fn bus_address(&self) -> u64 { 0x4000_0000 }
-///     fn read_u64(&self, at: u64) -> u64 { let mut b = [0; 8]; self.read_bytes(at, &mut b); u64::from_le_bytes(b) }
-///     fn write_u64(&mut self, at: u64, value: u64) { self.write_bytes(at, &value.to_le_bytes()) }
-///     fn read_bytes(&self, at: u64, out: &mut [u8]) { out.copy_from_slice(&self.0[at as usize..][..out.len()]) }
-///     fn write_bytes(&mut self, at: u64, from: &[u8]) { self.0[at as usize..][..from.len()].copy_from_slice(from) }
-/// }
-/// /// Registers that remember what was written, with every channel always reporting itself stopped.
-/// #[derive(Default)]
-/// struct Registers(BTreeMap<u32, u32>);
-/// impl Hardware for Registers {
-///     fn read(&mut self, offset: u32) -> u32 {
-///         if offset == 0x1160 { return u32::MAX; }
-///         self.0.get(&offset).copied().unwrap_or(0)
-///     }
-///     fn write(&mut self, offset: u32, value: u32) { self.0.insert(offset, value); }
-///     fn delay_microseconds(&mut self, _: u64) {}
-/// }
-/// impl Tails for Registers {
-///     fn set_receive_tail(&mut self, value: u32) { self.write(0x1128, value) }
-///     fn set_transmit_tail(&mut self, value: u32) { self.write(0x1120, value) }
-///     fn barrier(&mut self) {}
-/// }
-/// let region = Memory(vec![0; layout::DIRECT_MEMORY_ACCESS_REGION_BYTES as usize]);
-/// let mut channel = Registers::default();
-/// let id = Identity::read(&mut channel);
-/// let station = StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
-/// controller::configure(&mut channel, &id, &BusConfiguration::new(16, 16), &region, station).unwrap();
-/// let mut data_plane = DataPlane::new(region, channel);
-/// data_plane.start().unwrap();
-/// data_plane.transmit(&[0xff; 60]).unwrap();
-/// let mut frame = [0; MAXIMUM_FRAME_BYTES];
-/// assert_eq!(data_plane.receive(&mut frame), None);
-/// assert_eq!(data_plane.dropped(), 0);
-/// let (_region, _channel) = data_plane.stop().ok().unwrap();
-/// ```
 #[derive(Debug)]
 pub struct DataPlane<R: DirectMemoryAccessRegion, C: Hardware + Tails> {
     rings: Rings,

@@ -16,8 +16,9 @@ mainline device-tree spelling of the delays and drive currents. No test has touc
 yet: every test runs against a simulated controller. It is `no_std` and needs no allocator.
 
 It dereferences no pointer and touches no hardware. You supply register access through the
-`Hardware` trait, the DMA region and the bus address the device sees it at through the `unsafe`
-trait `DirectMemoryAccessRegion`, and the tail-pointer writes and barrier through `Tails`; the tests run all of it against a simulated controller. It does not support
+`Hardware` trait, and the tail-pointer writes and barrier through `Tails`. The DMA region, and the
+bus address the device sees it at, come through the `unsafe` trait `DirectMemoryAccessRegion`. The
+tests run all of it against a simulated controller. It does not support
 the older 3.x GMAC (gigabit media access controller).
 
 `bring_up::bring_up_with_motorcomm_yt8531` runs the whole bring-up for a board whose physical
@@ -29,8 +30,8 @@ the functions of `network_interface_controller` and `management_data_io`, as tha
 `DataPlane` owns a DMA region and the controller's DMA register page, and runs the rings over
 them. The region's type reports the bus address the device sees it at; its `unsafe impl` is the
 one `unsafe` a caller writes, and every call into the crate is safe. Dropping the data plane stops
-the device's DMA before the region is released. Here the region is ordinary memory at a made-up
-address and the registers only remember what was written, so nothing answers the frame:
+the device's DMA before it releases the region. Here the region is ordinary memory at a made-up
+address and the registers only remember what the driver wrote, so nothing answers the frame:
 
 ```rust
 use std::collections::BTreeMap;
@@ -188,7 +189,7 @@ installed it. No feature flag is needed for any of these commands. The Kani proo
   controller, such as a second data plane or a caller restarting the DMA itself, can undo the stop
   a dropped data plane makes; the crate cannot see one.
 - Stopping the DMA waits for the channel status register's process-stopped bits. That a
-  suspended channel raises them when its start bit is cleared is the databook's reading, not yet
+  suspended channel raises them when the driver clears its start bit is the databook's reading, not yet
   seen on a device; a channel that never raises them makes a dropped data plane leak its region.
 - The API may still change until the driver built on it is complete.
 

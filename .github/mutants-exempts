@@ -13,10 +13,10 @@
 # survived. Each of the 69 survivors falls under one of the 67 lines below.
 
 src/cache_coherence.rs:47 # the set bit 0x40 and the counter masked to 0x3f share no bit (PROBE_PAYLOAD_SET_BIT_AND_COUNTER_DO_NOT_OVERLAP)
-src/data_plane.rs:192 # the high word shifted past bit 31 and a 32-bit low word share no bit
-src/data_plane.rs:398 # stop_channels has just written this start bit clear, so the read value and the bit share no bit
-src/data_plane.rs:403 # stop_channels has just written this start bit clear, so the read value and the bit share no bit
-src/data_plane.rs:611 # the layout functions reduce the index modulo the ring, so the sum and its remainder name the same entry
+src/data_plane.rs:178 # the high word shifted past bit 31 and a 32-bit low word share no bit
+src/data_plane.rs:328 # stop_channels has just written this start bit clear, so the read value and the bit share no bit
+src/data_plane.rs:333 # stop_channels has just written this start bit clear, so the read value and the bit share no bit
+src/data_plane.rs:541 # the layout functions reduce the index modulo the ring, so the sum and its remainder name the same entry
 src/descriptor.rs:117 # share no bit (asserted beside it, RECEIVE_DESCRIPTOR_SET_BITS_DO_NOT_OVERLAP)
 src/descriptor.rs:118 # share no bit (asserted beside it, RECEIVE_DESCRIPTOR_SET_BITS_DO_NOT_OVERLAP)
 src/descriptor.rs:146 # share no bit (asserted beside it, TRANSMIT_DESCRIPTOR_BITS_DO_NOT_OVERLAP)
@@ -61,15 +61,15 @@ src/network_interface_controller.rs:383 # share no bit (asserted in CONFIGURED_B
 src/network_interface_controller.rs:387 # the field was cleared from the word read back and the value is taken through the same mask, so they share no bit for every input
 src/network_interface_controller.rs:390 # share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
 src/network_interface_controller.rs:399 # RECEIVE_RING is zero (asserted in layout.rs), so adding and subtracting it agree
-src/network_interface_controller.rs:541 # the pause time and the enable share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:626 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:627 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:628 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:633 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:645 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:646 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:647 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/network_interface_controller.rs:648 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:531 # the pause time and the enable share no bit (asserted in CONFIGURED_BUS_FIELDS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:616 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:617 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:618 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:623 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:635 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:636 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:637 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
+src/network_interface_controller.rs:638 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
 src/registers.rs:28 # 1 << 0 and 1 >> 0 are both 1
 src/registers.rs:94 # 1 << 0 and 1 >> 0 are both 1
 src/registers.rs:102 # 1 << 0 and 1 >> 0 are both 1

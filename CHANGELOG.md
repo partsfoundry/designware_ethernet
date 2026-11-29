@@ -6,12 +6,12 @@ sentence beside it.
 ## Unreleased
 
 - Breaking: `DirectMemoryAccessRegion` is an `unsafe trait` whose implementer reports the bus
-  address the device sees the region at (`bus_address`) and promises, in its `# Safety` section,
-  that the memory is valid for the region's length, reached by no one else but through the trait,
-  and mapped while the value lives. That `unsafe impl` is the one `unsafe` a caller writes; every
+  address the device sees the region at (`bus_address`). Its `# Safety` section lists what the
+  implementer promises: the memory is valid for the region's length, reached by no one else but
+  through the trait, and mapped while the value lives. That `unsafe impl` is the one `unsafe` a caller writes; every
   call into the crate is safe. Before, a caller passed the bus address beside the region, and a
   wrong one let the device write memory the caller had not offered.
-- Breaking: `DataPlane::new` takes the region and the DMA register page by value and owns them;
+- Breaking: `DataPlane::new` takes the region and the direct memory access (DMA) register page by value and owns them;
   `start`, `receive`, `is_frame_waiting`, `transmit` and `can_transmit` take no region, tails or
   bus address. `start` checks that the ring registers name this region and returns `StartError`
   when they do not (`RingsElsewhere`) or when a channel does not stop (`DidNotStop`). `transmit`

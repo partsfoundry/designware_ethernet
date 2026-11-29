@@ -432,15 +432,13 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
 }
 
 /// **Configure a controller just reset**, with nothing started: the DMA's bus mode, channel 0's
-/// burst lengths, buffer size, both rings at
-/// `region`'s bus address (heads and tails at the ring bases, so nothing is available until the
-/// data plane posts), both queues' modes, flow control, the
-/// receive queue enable, the station address and filter, and every interrupt masked.
+/// burst lengths, buffer size, both rings at `region`'s bus address (heads and tails at the ring
+/// bases, so nothing is available until the data plane posts), both queues' modes, flow control,
+/// the receive queue enable, the station address and filter, and every interrupt masked.
 ///
-/// The queue memory sizes are the controller's own ([`Identity`]), not the tree's: the board's vendor tree
-/// says `rx-fifo-depth = <262144>` and mainline says `<2048>` for the same silicon, and a queue
-/// size computed from the first would overflow the field into the next. The hardware's statement
-/// is the one fact about the queue memory both trees are describing.
+/// The queue memory sizes are the controller's own ([`Identity`]), not the tree's: a vendor tree
+/// says `rx-fifo-depth = <262144>` and mainline `<2048>` for the same silicon, and the first would
+/// overflow the field into the next.
 ///
 /// # Errors
 ///
@@ -449,15 +447,12 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
 ///
 /// # Examples
 ///
-/// A stand-in controller reads every register as zero, which states a 32-bit DMA, so a region
-/// that straddles 4 GiB is refused:
+/// A stand-in controller reading every register as zero states a 32-bit DMA, short of 4 GiB:
 ///
 /// ```
-/// use designware_ethernet::network_interface_controller::{BusConfiguration, Error, Identity, configure};
-/// use designware_ethernet::{DirectMemoryAccessRegion, Hardware, StationMacAddress};
-/// struct Region(u64);
-/// // SAFETY: the stand-in controller below is no device and starts nothing, so nothing ever
-/// // reaches the memory this claims to be; every method touches nothing.
+/// use designware_ethernet::{network_interface_controller::*, DirectMemoryAccessRegion, Hardware, StationMacAddress};
+/// struct Region(u64); struct Zeroes;
+/// // SAFETY: no device ever reaches this memory, and the methods touch none.
 /// unsafe impl DirectMemoryAccessRegion for Region {
 ///     fn bus_address(&self) -> u64 { self.0 }
 ///     fn read_u64(&self, _: u64) -> u64 { 0 }
@@ -465,21 +460,16 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
 ///     fn read_bytes(&self, _: u64, out: &mut [u8]) { out.fill(0) }
 ///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
 /// }
-/// struct Zeroes;
 /// impl Hardware for Zeroes {
 ///     fn read(&mut self, _offset: u32) -> u32 { 0 }
 ///     fn write(&mut self, _offset: u32, _value: u32) {}
 ///     fn delay_microseconds(&mut self, _microseconds: u64) {}
 /// }
-/// let mut hardware = Zeroes;
-/// let id = Identity::read(&mut hardware);
-/// let station = StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
-/// let bus = BusConfiguration::new(16, 16);
+/// let (mut hardware, bus) = (Zeroes, BusConfiguration::new(16, 16));
+/// let (id, station) = (Identity::read(&mut hardware), StationMacAddress::new([2, 0, 0, 0, 0, 1]).unwrap());
 /// configure(&mut hardware, &id, &bus, &Region(0x4000_0000), station).unwrap();
-/// assert!(matches!(
-///     configure(&mut hardware, &id, &bus, &Region(0xffff_f000), station),
-///     Err(Error::RegionOutOfReach { .. })
-/// ));
+/// let straddles = configure(&mut hardware, &id, &bus, &Region(0xffff_f000), station);
+/// assert!(matches!(straddles, Err(Error::RegionOutOfReach { .. })));
 /// ```
 pub fn configure(
     hardware: &mut impl Hardware,
