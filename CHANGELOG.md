@@ -3,6 +3,28 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
+## Unreleased
+
+- Breaking: `DirectMemoryAccessRegion` is an `unsafe trait` whose implementer reports the bus
+  address the device sees the region at (`bus_address`). Its `# Safety` section lists what the
+  implementer promises: the memory is valid for the region's length, reached by no one else but
+  through the trait, and mapped while the value lives. That `unsafe impl` is the one `unsafe` a caller writes; every
+  call into the crate is safe. Before, a caller passed the bus address beside the region, and a
+  wrong one let the device write memory the caller had not offered.
+- Breaking: `DataPlane::new` takes the region and the direct memory access (DMA) register page by value and owns them;
+  `start`, `receive`, `is_frame_waiting`, `transmit` and `can_transmit` take no region, tails or
+  bus address. `start` checks that the ring registers name this region and returns `StartError`
+  when they do not (`RingsElsewhere`) or when a channel does not stop (`DidNotStop`). `transmit`
+  before a successful start is `TransmitError::NotStarted`.
+- Dropping a data plane stops both DMA channels, waits for the channel status register to say so,
+  and empties both rings before the region is released; a channel that does not stop makes the
+  drop leak the region instead. `DataPlane::stop` does the same and hands the region and the
+  channel back, and `DataPlane::region` and `DataPlane::channel` lend them.
+- Breaking: `network_interface_controller::configure` takes the region and reads its bus address
+  from it. `Inputs` no longer carries the region's physical address, which the `Port`'s region
+  reports, and the bring-up stops the DMA before it acts on the coherence probe's verdict, so a
+  refused port leaves no channel running.
+
 ## 0.1.0-pre.2
 
 - The receive ring has 64 descriptors (`RECEIVE_ENTRIES`), up from 16, so the ring holds a full

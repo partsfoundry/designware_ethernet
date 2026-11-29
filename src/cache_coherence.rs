@@ -13,9 +13,10 @@
 //! That is why the bring-up keeps the clock running with no cable, and without it the software
 //! reset before the probe does not complete, so the bring-up refuses before the probe runs.
 
+use crate::data_plane::Rings;
 use crate::{
-    CRC_BYTES, DataPlane, DirectMemoryAccessRegion, RECEIVE_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE,
-    ReceiveVerdict, StationMacAddress, Tails, TransmitError, layout, receive_verdict, registers,
+    CRC_BYTES, DirectMemoryAccessRegion, RECEIVE_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE, ReceiveVerdict,
+    StationMacAddress, Tails, TransmitError, layout, receive_verdict, registers,
 };
 
 /// The probe frame's `EtherType`: IEEE 802's first local experimental type, which no real
@@ -59,19 +60,21 @@ pub(crate) const PROBE_PAYLOAD_SET_BIT_AND_COUNTER_DO_NOT_OVERLAP: () = assert!(
 
 /// **Steps 1 to 3**: post the receive ring, poison and read back receive buffer 0, queue the
 /// probe frame. The controller must already be configured and started in loopback; the receive
-/// tail write in step 1 and the transmit tail write in step 3 are what set it moving.
+/// tail write in step 1 and the transmit tail write in step 3 are what set it moving. Crate-private:
+/// it hands the device a region it only borrows, and the bring-up, which stops the device before
+/// it returns, is its one caller.
 ///
 /// # Errors
 ///
-/// The [`TransmitError`] [`DataPlane::transmit`] gives for the probe frame, which on a ring
-/// [`DataPlane::start`] has just posted means the transmit ring was not empty.
-pub fn prepare(
-    data_plane: &mut DataPlane,
+/// The [`TransmitError`] the transmit gives for the probe frame, which on a ring just posted means
+/// the transmit ring was not empty.
+pub(crate) fn prepare(
+    data_plane: &mut Rings,
     region: &mut impl DirectMemoryAccessRegion,
     tails: &mut impl Tails,
     station_mac_address: StationMacAddress,
 ) -> Result<(), TransmitError> {
-    data_plane.start(region, tails);
+    data_plane.post(region, tails);
     let poison = [POISON; PROBE_FRAME_BYTES + CRC_BYTES];
     region.write_bytes(layout::receive_buffer(0), &poison);
     // A copy of the poison, so the read-back covers exactly the bytes poisoned: a second length
@@ -262,7 +265,7 @@ mod tests {
             network_interface_controller.break_loopback();
         }
         let id = Identity::read(&mut network_interface_controller);
-        controller::configure(
+        controller::configure_at(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -271,7 +274,7 @@ mod tests {
         )
         .unwrap();
         controller::start(&mut network_interface_controller, GIGABIT, true);
-        let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
+        let mut data_plane = Rings::new();
         network_interface_controller
             .with(|r, t| prepare(&mut data_plane, r, t, STATION_MAC_ADDRESS))
             .unwrap();
@@ -385,7 +388,7 @@ mod tests {
         let mut network_interface_controller =
             NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
         let id = Identity::read(&mut network_interface_controller);
-        controller::configure(
+        controller::configure_at(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -394,7 +397,7 @@ mod tests {
         )
         .unwrap();
         controller::start(&mut network_interface_controller, GIGABIT, true);
-        let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
+        let mut data_plane = Rings::new();
         network_interface_controller
             .with(|r, t| prepare(&mut data_plane, r, t, STATION_MAC_ADDRESS))
             .unwrap();
@@ -423,7 +426,7 @@ mod tests {
         let mut network_interface_controller =
             NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
         let id = Identity::read(&mut network_interface_controller);
-        controller::configure(
+        controller::configure_at(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -432,7 +435,7 @@ mod tests {
         )
         .unwrap();
         controller::start(&mut network_interface_controller, GIGABIT, true);
-        let mut data_plane = DataPlane::new(PHYSICAL_ADDRESS);
+        let mut data_plane = Rings::new();
         network_interface_controller
             .with(|r, t| prepare(&mut data_plane, r, t, STATION_MAC_ADDRESS))
             .unwrap();

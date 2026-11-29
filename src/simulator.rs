@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::vec;
 use std::vec::Vec;
 
@@ -158,9 +159,19 @@ impl Memory {
 }
 
 /// The CPU's handle on the region.
-pub(crate) struct Cpu<'a>(&'a Memory);
+#[derive(Clone)]
+pub(crate) struct Cpu(Rc<Memory>);
 
-impl DirectMemoryAccessRegion for Cpu<'_> {
+// SAFETY: the simulated device reaches the memory only through `Memory::device_read` and
+// `Memory::device_write`, at `base` plus the offset, which is the address this reports; the memory
+// is a vector of the region's length, held by the `Rc` for as long as any handle lives; nothing
+// but these methods and the simulated device touches it; and no compiler optimization can fold
+// the accesses, since every one goes through a `RefCell`.
+#[allow(unsafe_code)]
+unsafe impl DirectMemoryAccessRegion for Cpu {
+    fn bus_address(&self) -> u64 {
+        self.0.base
+    }
     fn read_u64(&self, offset: u64) -> u64 {
         let mut b = [0; 8];
         self.read_bytes(offset, &mut b);
@@ -189,21 +200,132 @@ impl DirectMemoryAccessRegion for Cpu<'_> {
     }
 }
 
-/// The tail registers and a barrier counter.
-pub(crate) struct TailRegisters<'a> {
-    registers: &'a mut BTreeMap<u32, u32>,
-    barriers: &'a mut usize,
+/// The registers and the state the device keeps beside them, shared by the controller and every
+/// [`Channel`] handle on its DMA page, as the real registers are shared by every mapping of them.
+#[derive(Default)]
+struct Shared {
+    registers: BTreeMap<u32, u32>,
+    receive_cursor: u16,
+    transmit_cursor: u16,
+    barriers: usize,
+    /// Clearing a start bit stops nothing: the channel never reports itself stopped.
+    ignores_stop: bool,
+    /// How many reads of the status register a stopping channel takes to report itself stopped.
+    stop_reads: u32,
+    /// The process-stopped bits of channels told to stop that have not yet reported it, and the
+    /// status reads left before they do.
+    stopping: (u32, u32),
+    /// The microseconds every [`Channel`] handle has been asked to wait, in all.
+    channel_delayed_microseconds: u64,
 }
 
-impl Tails for TailRegisters<'_> {
+impl Shared {
+    fn register(&self, offset: u32) -> u32 {
+        self.registers.get(&offset).copied().unwrap_or(0)
+    }
+
+    /// A register read as the DMA page answers it: a read of the status register counts down a
+    /// stop under way, and once it reaches zero the stopping channels report themselves stopped.
+    fn read(&mut self, offset: u32) -> u32 {
+        if offset == registers::CHANNEL_STATUS_REGISTER && self.stopping.0 != 0 {
+            if self.stopping.1 == 0 {
+                *self.registers.entry(offset).or_insert(0) |= self.stopping.0;
+                self.stopping.0 = 0;
+            } else {
+                self.stopping.1 -= 1;
+            }
+        }
+        self.register(offset)
+    }
+
+    /// A register write as the DMA page answers it: the status register is write-one-to-clear,
+    /// clearing a channel's start bit stops it and raises its process-stopped bit, and writing a
+    /// ring's base sends that channel back to the ring's first descriptor.
+    fn write(&mut self, offset: u32, value: u32) {
+        match offset {
+            registers::CHANNEL_STATUS_REGISTER => {
+                let s = self.register(offset) & !value;
+                self.registers.insert(offset, s);
+                return;
+            }
+            registers::CHANNEL_RECEIVE_CONTROL_REGISTER
+            | registers::CHANNEL_TRANSMIT_CONTROL_REGISTER => {
+                let (start, stopped) = if offset == registers::CHANNEL_RECEIVE_CONTROL_REGISTER {
+                    (
+                        registers::CHANNEL_RECEIVE_CONTROL_START_RECEIVE,
+                        registers::CHANNEL_STATUS_RECEIVE_PROCESS_STOPPED,
+                    )
+                } else {
+                    (
+                        registers::CHANNEL_TRANSMIT_CONTROL_START_TRANSMISSION,
+                        registers::CHANNEL_STATUS_TRANSMIT_PROCESS_STOPPED,
+                    )
+                };
+                if self.register(offset) & start != 0 && value & start == 0 && !self.ignores_stop {
+                    self.stopping = (self.stopping.0 | stopped, self.stop_reads);
+                    self.read(registers::CHANNEL_STATUS_REGISTER);
+                }
+            }
+            registers::CHANNEL_RECEIVE_DESCRIPTOR_LIST_BASE_PHYSICAL_ADDRESS_LOW_REGISTER => {
+                self.receive_cursor = 0;
+            }
+            registers::CHANNEL_TRANSMIT_DESCRIPTOR_LIST_BASE_PHYSICAL_ADDRESS_LOW_REGISTER => {
+                self.transmit_cursor = 0;
+            }
+            _ => {}
+        }
+        self.registers.insert(offset, value);
+    }
+}
+
+/// **A handle on the controller's DMA register page**: what a network-stack half holds. Its
+/// [`Hardware`] reaches only that page, its tail writes are the page's tail registers, and it
+/// counts barriers. The simulated device moves only when the controller steps.
+pub(crate) struct Channel {
+    shared: Rc<RefCell<Shared>>,
+}
+
+impl Channel {
+    fn assert_on_the_page(offset: u32) {
+        assert!(
+            (registers::DIRECT_MEMORY_ACCESS_REGISTER_PAGE_OFFSET_BYTES
+                ..2 * registers::DIRECT_MEMORY_ACCESS_REGISTER_PAGE_OFFSET_BYTES)
+                .contains(&offset),
+            "a channel register access off the DMA page: {offset:#x}"
+        );
+    }
+}
+
+impl Hardware for Channel {
+    fn read(&mut self, offset: u32) -> u32 {
+        Channel::assert_on_the_page(offset);
+        self.shared.borrow_mut().read(offset)
+    }
+    fn write(&mut self, offset: u32, value: u32) {
+        Channel::assert_on_the_page(offset);
+        self.shared.borrow_mut().write(offset, value);
+    }
+    /// Takes no time, and counts what it was asked for: a data plane that waits a simulated
+    /// second in all is waiting without end, and the test fails rather than hangs.
+    fn delay_microseconds(&mut self, microseconds: u64) {
+        let mut shared = self.shared.borrow_mut();
+        shared.channel_delayed_microseconds += microseconds;
+        assert!(
+            shared.channel_delayed_microseconds < 1_000_000,
+            "a data plane waited a simulated second on the channel"
+        );
+    }
+}
+
+impl Tails for Channel {
     fn set_receive_tail(&mut self, tail_pointer_low_bits: u32) {
-        self.registers.insert(
+        self.write(
             registers::CHANNEL_RECEIVE_DESCRIPTOR_TAIL_POINTER_REGISTER,
             tail_pointer_low_bits,
         );
     }
     fn set_transmit_tail(&mut self, tail_pointer_low_bits: u32) {
-        self.registers.insert(
+        self.write(
             registers::CHANNEL_TRANSMIT_DESCRIPTOR_TAIL_POINTER_REGISTER,
             tail_pointer_low_bits,
         );
@@ -211,7 +333,7 @@ impl Tails for TailRegisters<'_> {
     fn barrier(&mut self) {
         // A fence orders; it cleans and invalidates nothing. On a non-coherent machine it is not
         // enough, which is the point of modeling one.
-        *self.barriers += 1;
+        self.shared.borrow_mut().barriers += 1;
     }
 }
 
@@ -365,8 +487,8 @@ impl ManagementDataIo for PhysicalLayerDevice {
 
 /// The controller.
 pub(crate) struct NetworkInterfaceController {
-    registers: BTreeMap<u32, u32>,
-    memory: Memory,
+    shared: Rc<RefCell<Shared>>,
+    memory: Rc<Memory>,
     /// The physical layer device behind the MDIO pair.
     pub physical_layer_device: PhysicalLayerDevice,
     reset_polls: u32,
@@ -374,10 +496,7 @@ pub(crate) struct NetworkInterfaceController {
     receive_clock: bool,
     flush_wedged: bool,
     loopback_broken: bool,
-    receive_cursor: u16,
-    transmit_cursor: u16,
     wire: Vec<Vec<u8>>,
-    barriers: usize,
     /// The microseconds every delay so far has asked for: the simulation's clock.
     clock_microseconds: u64,
     /// A step back the clock takes at one reading: how many readings until it, and how far.
@@ -404,18 +523,15 @@ impl NetworkInterfaceController {
     /// rings; the controller learns it from the base registers like the real one.
     pub(crate) fn new(_region: u64, memory: Memory) -> NetworkInterfaceController {
         let mut network_interface_controller = NetworkInterfaceController {
-            registers: BTreeMap::new(),
-            memory,
+            shared: Rc::new(RefCell::new(Shared::default())),
+            memory: Rc::new(memory),
             physical_layer_device: PhysicalLayerDevice::yt8531_at_1800_millivolts(),
             reset_polls: 1,
             reset_left: None,
             receive_clock: true,
             flush_wedged: false,
             loopback_broken: false,
-            receive_cursor: 0,
-            transmit_cursor: 0,
             wire: Vec::new(),
-            barriers: 0,
             clock_microseconds: 0,
             clock_step_back: None,
             delayed: (0, 0),
@@ -425,19 +541,23 @@ impl NetworkInterfaceController {
     }
 
     fn reset_registers(&mut self) {
-        self.registers.clear();
-        self.registers
+        let mut shared = self.shared.borrow_mut();
+        shared.registers.clear();
+        shared
+            .registers
             .insert(registers::CORE_VERSION_REGISTER, VERSION);
-        self.registers.insert(
+        shared.registers.insert(
             registers::mac_hardware_feature_register(1),
             HARDWARE_FEATURE_1,
         );
-        self.registers
+        shared
+            .registers
             .insert(registers::MAC_ADDRESS_0_HIGH_REGISTER, 0xffff);
-        self.registers
+        shared
+            .registers
             .insert(registers::MAC_ADDRESS_0_LOW_REGISTER, 0xffff_ffff);
-        self.receive_cursor = 0;
-        self.transmit_cursor = 0;
+        shared.receive_cursor = 0;
+        shared.transmit_cursor = 0;
     }
 
     /// How many reads of the bus mode register the software reset takes to clear.
@@ -460,7 +580,18 @@ impl NetworkInterfaceController {
     /// with a value it should refuse.
     #[cfg(test)]
     pub(crate) fn set_register(&mut self, offset: u32, value: u32) {
-        self.registers.insert(offset, value);
+        self.shared.borrow_mut().registers.insert(offset, value);
+    }
+    /// Clearing a channel's start bit no longer stops it: it never reports itself stopped.
+    #[cfg(test)]
+    pub(crate) fn ignore_stops(&mut self) {
+        self.shared.borrow_mut().ignores_stop = true;
+    }
+    /// A channel told to stop reports itself stopped only after `reads` reads of the status
+    /// register, as a channel finishing a descriptor would.
+    #[cfg(test)]
+    pub(crate) fn set_stop_reads(&mut self, reads: u32) {
+        self.shared.borrow_mut().stop_reads = reads;
     }
     /// Start the clock at `microseconds`, as a machine that has been up a while would, so a test
     /// can tell an elapsed time from a clock reading.
@@ -474,9 +605,24 @@ impl NetworkInterfaceController {
     pub(crate) fn step_clock_back(&mut self, readings: u32, microseconds: u64) {
         self.clock_step_back = Some((readings, microseconds));
     }
+    /// How many handles on the region are alive, this controller's own included: one more than
+    /// the controller's means someone still holds the region, or leaked it.
+    #[cfg(test)]
+    pub(crate) fn region_handles(&self) -> usize {
+        Rc::strong_count(&self.memory)
+    }
     /// A register's current value.
     pub(crate) fn register(&self, offset: u32) -> u32 {
-        self.registers.get(&offset).copied().unwrap_or(0)
+        self.shared.borrow().register(offset)
+    }
+    fn set(&self, offset: u32, value: u32) {
+        self.shared.borrow_mut().registers.insert(offset, value);
+    }
+    fn receive_cursor(&self) -> u16 {
+        self.shared.borrow().receive_cursor
+    }
+    fn transmit_cursor(&self) -> u16 {
+        self.shared.borrow().transmit_cursor
     }
     /// The receive tail register.
     pub(crate) fn receive_tail(&self) -> u32 {
@@ -484,35 +630,34 @@ impl NetworkInterfaceController {
     }
     /// How many barriers the data plane has taken.
     pub(crate) fn barriers(&self) -> usize {
-        self.barriers
+        self.shared.borrow().barriers
     }
     /// The frames the controller put on the wire, CRC not included.
     pub(crate) fn wire_out(&self) -> Vec<Vec<u8>> {
         self.wire.clone()
     }
 
-    /// Run `f` with the CPU's handle on the region and the tail registers.
-    pub fn with<R>(&mut self, f: impl FnOnce(&mut Cpu<'_>, &mut TailRegisters<'_>) -> R) -> R {
-        let mut cpu = Cpu(&self.memory);
-        let mut tails = TailRegisters {
-            registers: &mut self.registers,
-            barriers: &mut self.barriers,
-        };
-        f(&mut cpu, &mut tails)
+    /// The CPU's handle on the region, as a data plane owns it.
+    pub(crate) fn region(&self) -> Cpu {
+        Cpu(Rc::clone(&self.memory))
     }
 
-    /// Configure the controller over rings at `region` and start it at 1000 Mbit/s, as the
+    /// A handle on the DMA register page, as a data plane owns it.
+    pub(crate) fn channel(&self) -> Channel {
+        Channel {
+            shared: Rc::clone(&self.shared),
+        }
+    }
+
+    /// Run `f` with the CPU's handle on the region and a handle on the DMA register page.
+    pub fn with<R>(&mut self, f: impl FnOnce(&mut Cpu, &mut Channel) -> R) -> R {
+        f(&mut self.region(), &mut self.channel())
+    }
+
+    /// Configure the controller over rings in its memory and start it at 1000 Mbit/s, as the
     /// kernel half does before handing the data plane over.
-    pub(crate) fn program_rings_and_start(&mut self, region: u64) {
-        let id = Identity::read(self);
-        controller::configure(
-            self,
-            &id,
-            &BUS_CONFIGURATION,
-            region,
-            crate::StationMacAddress::new([0x6c, 0xcf, 0x39, 0, 0x47, 0x2c]).unwrap(),
-        )
-        .unwrap();
+    pub(crate) fn program_rings_and_start(&mut self) {
+        self.program_rings();
         controller::start(
             self,
             Link {
@@ -521,6 +666,20 @@ impl NetworkInterfaceController {
             },
             false,
         );
+    }
+
+    /// Configure the controller over rings in its memory and leave it stopped.
+    pub(crate) fn program_rings(&mut self) {
+        let id = Identity::read(self);
+        let region = self.region();
+        controller::configure(
+            self,
+            &id,
+            &BUS_CONFIGURATION,
+            &region,
+            crate::StationMacAddress::new([0x6c, 0xcf, 0x39, 0, 0x47, 0x2c]).unwrap(),
+        )
+        .unwrap();
     }
 
     fn ring(&self, base: u32, base_high: u32, length: u32) -> (u64, u16) {
@@ -549,6 +708,8 @@ impl NetworkInterfaceController {
 
     fn status(&mut self, bit: u32) {
         *self
+            .shared
+            .borrow_mut()
             .registers
             .entry(registers::CHANNEL_STATUS_REGISTER)
             .or_insert(0) |= bit;
@@ -562,7 +723,7 @@ impl NetworkInterfaceController {
             registers::CHANNEL_RECEIVE_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER,
         );
         let tail = self.index_of_tail(base, self.receive_tail(), n);
-        let mut i = self.receive_cursor;
+        let mut i = self.receive_cursor();
         let mut count = 0;
         while i != tail
             && self.descriptor(base + u64::from(i) * 16)[3]
@@ -595,9 +756,9 @@ impl NetworkInterfaceController {
             registers::CHANNEL_RECEIVE_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER,
         );
         let tail = self.index_of_tail(base, self.receive_tail(), n);
-        let at = base + u64::from(self.receive_cursor) * 16;
-        if self.receive_cursor == tail
-            || self.descriptor(at)[3] & RECEIVE_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE == 0
+        let cursor = self.receive_cursor();
+        let at = base + u64::from(cursor) * 16;
+        if cursor == tail || self.descriptor(at)[3] & RECEIVE_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE == 0
         {
             self.status(registers::CHANNEL_STATUS_RECEIVE_BUFFER_UNAVAILABLE);
             return false;
@@ -623,7 +784,7 @@ impl NetworkInterfaceController {
             ],
         );
         self.status(registers::CHANNEL_STATUS_RECEIVE_INTERRUPT);
-        self.receive_cursor = (self.receive_cursor + 1) % n;
+        self.shared.borrow_mut().receive_cursor = (cursor + 1) % n;
         true
     }
 
@@ -660,10 +821,11 @@ impl NetworkInterfaceController {
                 self.register(registers::CHANNEL_TRANSMIT_DESCRIPTOR_TAIL_POINTER_REGISTER),
                 n,
             );
-            if self.transmit_cursor == tail {
+            let cursor = self.transmit_cursor();
+            if cursor == tail {
                 return;
             }
-            let at = base + u64::from(self.transmit_cursor) * 16;
+            let at = base + u64::from(cursor) * 16;
             let d = self.descriptor(at);
             if d[3] & TRANSMIT_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE == 0 {
                 self.status(registers::CHANNEL_STATUS_TRANSMIT_BUFFER_UNAVAILABLE);
@@ -680,7 +842,7 @@ impl NetworkInterfaceController {
             if d[2] & TRANSMIT_DESCRIPTOR_WORD_2_INTERRUPT_ON_COMPLETION != 0 {
                 self.status(registers::CHANNEL_STATUS_TRANSMIT_INTERRUPT);
             }
-            self.transmit_cursor = (self.transmit_cursor + 1) % n;
+            self.shared.borrow_mut().transmit_cursor = (cursor + 1) % n;
             let configuration = self.register(registers::MAC_CONFIGURATION_REGISTER);
             if configuration & registers::MAC_CONFIGURATION_LOOPBACK_MODE != 0 {
                 if !self.loopback_broken {
@@ -704,7 +866,7 @@ impl Hardware for NetworkInterfaceController {
                         self.reset_left = None;
                         let v = self.register(offset)
                             & !registers::DIRECT_MEMORY_ACCESS_BUS_MODE_SOFTWARE_RESET;
-                        self.registers.insert(offset, v);
+                        self.set(offset, v);
                     } else if self.receive_clock {
                         self.reset_left = Some(left - 1);
                     }
@@ -713,10 +875,10 @@ impl Hardware for NetworkInterfaceController {
             }
             registers::TRANSMIT_QUEUE_0_OPERATION_MODE_REGISTER if !self.flush_wedged => {
                 let v = self.register(offset) & !registers::TRANSMIT_QUEUE_0_OPERATION_MODE_FLUSH;
-                self.registers.insert(offset, v);
+                self.set(offset, v);
                 v
             }
-            _ => self.register(offset),
+            _ => self.shared.borrow_mut().read(offset),
         }
     }
 
@@ -726,7 +888,7 @@ impl Hardware for NetworkInterfaceController {
                 if value & registers::DIRECT_MEMORY_ACCESS_BUS_MODE_SOFTWARE_RESET != 0 =>
             {
                 self.reset_registers();
-                self.registers.insert(offset, value);
+                self.set(offset, value);
                 self.reset_left = Some(self.reset_polls);
             }
             registers::MAC_MANAGEMENT_DATA_IO_BUS_ADDRESS_REGISTER
@@ -742,7 +904,7 @@ impl Hardware for NetworkInterfaceController {
                         .physical_layer_device
                         .read(physical_layer_device, register)
                         .unwrap();
-                    self.registers.insert(
+                    self.set(
                         registers::MAC_MANAGEMENT_DATA_IO_DATA_REGISTER,
                         u32::from(r),
                     );
@@ -753,15 +915,10 @@ impl Hardware for NetworkInterfaceController {
                         .write(physical_layer_device, register, data)
                         .unwrap();
                 }
-                self.registers
-                    .insert(offset, value & !management_data_io::COMMAND_BUSY);
-            }
-            registers::CHANNEL_STATUS_REGISTER => {
-                let s = self.register(offset) & !value;
-                self.registers.insert(offset, s);
+                self.set(offset, value & !management_data_io::COMMAND_BUSY);
             }
             _ => {
-                self.registers.insert(offset, value);
+                self.shared.borrow_mut().write(offset, value);
             }
         }
     }
@@ -781,9 +938,9 @@ impl Hardware for NetworkInterfaceController {
 }
 
 impl crate::bring_up::Port for NetworkInterfaceController {
-    type Region<'a> = Cpu<'a>;
-    type Tails<'a> = TailRegisters<'a>;
-    fn with_region<R>(&mut self, f: impl FnOnce(&mut Cpu<'_>, &mut TailRegisters<'_>) -> R) -> R {
+    type Region<'a> = Cpu;
+    type Tails<'a> = Channel;
+    fn with_region<R>(&mut self, f: impl FnOnce(&mut Cpu, &mut Channel) -> R) -> R {
         self.with(f)
     }
     fn now_microseconds(&mut self) -> u64 {
@@ -820,19 +977,19 @@ mod tests {
 
     #[test]
     fn an_unsnooped_write_back_cache_hides_the_cpus_stores_from_the_device() {
-        let m = Memory::write_back_unsnooped(0x1000);
-        Cpu(&m).write_u64(0, 0x1122_3344_5566_7788);
+        let m = Rc::new(Memory::write_back_unsnooped(0x1000));
+        Cpu(Rc::clone(&m)).write_u64(0, 0x1122_3344_5566_7788);
         let mut b = [0; 8];
         m.device_read(0x1000, &mut b);
         assert_eq!(b, [0; 8]);
-        assert_eq!(Cpu(&m).read_u64(0), 0x1122_3344_5566_7788);
+        assert_eq!(Cpu(m).read_u64(0), 0x1122_3344_5566_7788);
     }
 
     #[test]
     fn an_unsnooped_write_through_cache_hides_the_devices_stores_from_the_cpu() {
-        let m = Memory::write_through_unsnooped(0x1000);
-        Cpu(&m).write_u64(0, 1);
+        let m = Rc::new(Memory::write_through_unsnooped(0x1000));
+        Cpu(Rc::clone(&m)).write_u64(0, 1);
         m.device_write(0x1000, &[9; 8]);
-        assert_eq!(Cpu(&m).read_u64(0), 1);
+        assert_eq!(Cpu(m).read_u64(0), 1);
     }
 }
