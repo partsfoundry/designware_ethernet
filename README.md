@@ -5,8 +5,9 @@
 [![license](https://img.shields.io/badge/license-%28MIT%20OR%20Apache--2.0%29%20AND%20ISC%20AND%20BSD--2--Clause-blue.svg)](https://github.com/partsfoundry/designware_ethernet_quality_of_service#license)
 [![minimum Rust version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://github.com/partsfoundry/designware_ethernet_quality_of_service/blob/main/Cargo.toml)
 
-This crate drives the Synopsys `DesignWare` Ethernet `QoS` (quality of service) controller, versions 4.x and 5.x
-(the dwmac 4.x and 5.x descriptor format), and not the older gigabit media access controller (GMAC) or the 10-gigabit one (XGMAC). It is the logic of a driver for that controller and its Motorcomm `YT8531` physical layer device. It holds the register map, the descriptor formats, the direct memory access (DMA)
+This crate drives the Synopsys `DesignWare` Ethernet `QoS` (quality of service) controller, versions 4.x and 5.x.
+It does not drive the gigabit media access controller (GMAC) or the 10-gigabit one (XGMAC).
+It is the logic of a driver for the dwmac 4.x and 5.x descriptor format and its Motorcomm `YT8531` physical layer device. It holds the register map, the descriptor formats, the direct memory access (DMA)
 region's layout, the receive and transmit rings, and the controller and physical layer device bring-up sequences. It
 also holds MDIO (management data input/output) and a probe that measures whether device DMA is
 coherent with the CPU's caches. It knows no system-on-chip: the register window, the bus
