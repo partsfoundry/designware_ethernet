@@ -127,6 +127,7 @@ const LINK_POLL_MICROSECONDS: u64 = 10_000;
 pub enum Error {
     /// The controller's version register read as nothing (zero or all ones): its clocks or resets
     /// are not up, or the window is wrong.
+    #[non_exhaustive]
     Silent {
         /// What the version register read.
         version: u32,
@@ -139,6 +140,7 @@ pub enum Error {
     #[doc(alias = "mdio")]
     ManagementDataIo(management_data_io::Error),
     /// The physical layer device is not the `YT8531` these board settings are for.
+    #[non_exhaustive]
     UnknownPhysicalLayerDevice {
         /// What it answered.
         id: u32,
@@ -146,7 +148,11 @@ pub enum Error {
     /// A controller sequence refused (a reset that did not complete, a region out of reach).
     Controller(controller::Error),
     /// The coherence probe found device DMA not coherent with the caches.
-    NotCoherent(Verdict),
+    #[non_exhaustive]
+    NotCoherent {
+        /// The probe's verdict.
+        verdict: Verdict,
+    },
 }
 
 impl core::fmt::Display for Error {
@@ -167,7 +173,7 @@ impl core::fmt::Display for Error {
                 "the physical layer device's identifier {id:#010x} is not the YT8531's"
             ),
             Error::Controller(_) => f.write_str("a controller sequence refused"),
-            Error::NotCoherent(verdict) => write!(
+            Error::NotCoherent { verdict } => write!(
                 f,
                 "the coherence probe refused device DMA: {}",
                 cache_coherence::verdict_text(*verdict)
@@ -249,7 +255,17 @@ pub struct BroughtUp {
 ///
 /// # Errors
 ///
-/// The first [`Error`] the sequence meets; `account` holds what it saw until then.
+/// The first [`Error`] the sequence meets; `account` holds what it saw until then:
+///
+/// - [`Error::Silent`] when the version register reads zero or all ones;
+/// - [`Error::NoStationAddress`] when `inputs` names no station address and the address registers
+///   hold none [`StationMacAddress::new`] accepts;
+/// - [`Error::ManagementDataIo`] when an MDIO command does not complete;
+/// - [`Error::UnknownPhysicalLayerDevice`] when the physical layer device is not a `YT8531`;
+/// - [`Error::Controller`] when a reset does not complete or the region is out of the controller's
+///   reach;
+/// - [`Error::NotCoherent`] when the coherence probe's verdict is not coherent, or is
+///   inconclusive and `inputs` does not accept that.
 ///
 /// # Examples
 ///
@@ -269,7 +285,7 @@ pub struct BroughtUp {
 ///     let drive = (PadDriveStrength::Code(6), PadDriveStrength::Code(3));
 ///     let settings = Settings::new(0xa, false, 0xa, drive.0, drive.1, [true; 3], SettingsSource::VendorTree);
 ///     let mut inputs = Inputs::new(bus, 0, settings);
-///     inputs.station_mac_address = StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]);
+///     inputs.station_mac_address = StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).ok();
 ///     let brought_up = bring_up_with_motorcomm_yt8531(port, &inputs, &mut Account::default())?;
 ///     // With no link (no cable), the rings are programmed and the controller is not started.
 ///     let _ = brought_up.link;
@@ -299,7 +315,7 @@ pub fn bring_up_with_motorcomm_yt8531(
             port.read(registers::MAC_ADDRESS_0_LOW_REGISTER),
         )
         .map(|m| (m, AddressSource::Registers))
-        .ok_or(Error::NoStationAddress)?,
+        .map_err(|_| Error::NoStationAddress)?,
     };
     account.station_mac_address = Some(station);
     let station = station.0;
@@ -321,7 +337,7 @@ pub fn bring_up_with_motorcomm_yt8531(
         _ => false,
     };
     if !accepted {
-        return Err(Error::NotCoherent(verdict));
+        return Err(Error::NotCoherent { verdict });
     }
 
     zero(port);
@@ -484,7 +500,10 @@ mod tests {
 
     const REGION: u64 = 0x4800_0000;
     const STATION: StationMacAddress =
-        StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
+        match StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]) {
+            Ok(station) => station,
+            Err(_) => panic!("a station address"),
+        };
     const GIGABIT: Link = Link {
         speed: LinkSpeed::OneGigabitPerSecond,
         full_duplex: true,
@@ -570,7 +589,9 @@ mod tests {
         let mut account = Account::default();
         assert_eq!(
             bring_up_with_motorcomm_yt8531(&mut p, &inputs(), &mut account),
-            Err(Error::NotCoherent(Verdict::DeviceCannotSeeCpuWrites))
+            Err(Error::NotCoherent {
+                verdict: Verdict::DeviceCannotSeeCpuWrites
+            })
         );
         assert!(account.coherence.is_some());
         assert_eq!(account.link, None);
@@ -720,7 +741,9 @@ mod tests {
         let mut account = Account::default();
         assert_eq!(
             bring_up_with_motorcomm_yt8531(&mut p, &inputs(), &mut account),
-            Err(Error::NotCoherent(Verdict::Inconclusive))
+            Err(Error::NotCoherent {
+                verdict: Verdict::Inconclusive
+            })
         );
         assert!(matches!(
             account.coherence,

@@ -24,6 +24,7 @@ pub enum Error {
     /// The DMA region is not somewhere this controller can address: past its address width
     /// ([`Identity::direct_memory_access_physical_address_bits`]), or straddling a 4 GiB boundary, which the
     /// 32-bit tail pointer registers cannot express.
+    #[non_exhaustive]
     RegionOutOfReach {
         /// The controller's address width.
         direct_memory_access_physical_address_bits: u8,
@@ -149,18 +150,30 @@ pub fn soft_reset(hardware: &mut impl Hardware) -> Result<u64, Error> {
 pub struct StationMacAddress([u8; 6]);
 
 impl StationMacAddress {
-    /// `octets` as a station address, or `None` when they are all zero, all ones, or multicast.
-    pub const fn new(octets: [u8; 6]) -> Option<StationMacAddress> {
+    /// `octets` as a station address.
+    ///
+    /// # Errors
+    ///
+    /// A [`StationMacAddressError`] holding `octets`, whose [`StationMacAddressError::kind`] is
+    /// [`StationMacAddressErrorKind::AllZero`], [`StationMacAddressErrorKind::AllOnes`] or
+    /// [`StationMacAddressErrorKind::Multicast`], checked in that order.
+    pub const fn new(octets: [u8; 6]) -> Result<StationMacAddress, StationMacAddressError> {
         let all_zero = u64::from_le_bytes([
             octets[0], octets[1], octets[2], octets[3], octets[4], octets[5], 0, 0,
         ]) == 0;
         let all_ones = u64::from_le_bytes([
             octets[0], octets[1], octets[2], octets[3], octets[4], octets[5], 0xff, 0xff,
         ]) == u64::MAX;
-        if all_zero || all_ones || octets[0] & 1 != 0 {
-            return None;
-        }
-        Some(StationMacAddress(octets))
+        let kind = if all_zero {
+            StationMacAddressErrorKind::AllZero
+        } else if all_ones {
+            StationMacAddressErrorKind::AllOnes
+        } else if octets[0] & 1 != 0 {
+            StationMacAddressErrorKind::Multicast
+        } else {
+            return Ok(StationMacAddress(octets));
+        };
+        Err(StationMacAddressError { octets, kind })
     }
 
     /// The six octets, in transmission order.
@@ -175,9 +188,62 @@ impl From<StationMacAddress> for [u8; 6] {
     }
 }
 
-/// **The station address in the two address registers**, OpenBSD's `dwqe_lladdr_read` byte order,
-/// or `None` when they hold nothing [`StationMacAddress::new`] accepts.
-pub fn station_mac_address(high: u32, low: u32) -> Option<StationMacAddress> {
+/// **Six octets [`StationMacAddress::new`] refused**, with why. It hands the octets back through
+/// [`StationMacAddressError::into_inner`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(alias = "mac_address")]
+pub struct StationMacAddressError {
+    octets: [u8; 6],
+    kind: StationMacAddressErrorKind,
+}
+
+impl StationMacAddressError {
+    /// Why the octets are not a station address.
+    pub const fn kind(&self) -> StationMacAddressErrorKind {
+        self.kind
+    }
+
+    /// The refused octets, in transmission order.
+    pub const fn into_inner(self) -> [u8; 6] {
+        self.octets
+    }
+}
+
+impl core::fmt::Display for StationMacAddressError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self.kind {
+            StationMacAddressErrorKind::AllZero => "the station address is all zeros",
+            StationMacAddressErrorKind::AllOnes => "the station address is all ones",
+            StationMacAddressErrorKind::Multicast => "the station address is a multicast address",
+        })
+    }
+}
+
+impl core::error::Error for StationMacAddressError {}
+
+/// Why [`StationMacAddress::new`] refused six octets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StationMacAddressErrorKind {
+    /// Every octet is zero: no address at all.
+    AllZero,
+    /// Every octet is `0xff`: the broadcast address, and the address registers' reset value.
+    AllOnes,
+    /// The low bit of the first octet is set, so the address names a multicast group, which no
+    /// station owns.
+    Multicast,
+}
+
+/// **The station address in the two address registers**, OpenBSD's `dwqe_lladdr_read` byte order.
+///
+/// # Errors
+///
+/// The [`StationMacAddressError`] of [`StationMacAddress::new`] when the registers hold six octets
+/// it refuses.
+pub fn station_mac_address(
+    high: u32,
+    low: u32,
+) -> Result<StationMacAddress, StationMacAddressError> {
     let [byte_0, byte_1, byte_2, byte_3] = low.to_le_bytes();
     let [byte_4, byte_5, _, _] = high.to_le_bytes();
     StationMacAddress::new([byte_0, byte_1, byte_2, byte_3, byte_4, byte_5])
@@ -774,7 +840,10 @@ mod tests {
 
     const PHYSICAL_ADDRESS: u64 = 0x4800_0000;
     const STATION_MAC_ADDRESS: StationMacAddress =
-        StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
+        match StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]) {
+            Ok(station) => station,
+            Err(_) => panic!("a station address"),
+        };
 
     #[test]
     fn a_reset_that_completes_reports_how_long_it_took() {
@@ -808,28 +877,47 @@ mod tests {
         let (high, low) = mac_address_words(STATION_MAC_ADDRESS);
         assert_eq!(high, 0x2c47);
         assert_eq!(low, 0x0039_cf6c);
-        assert_eq!(station_mac_address(high, low), Some(STATION_MAC_ADDRESS));
-        assert_eq!(station_mac_address(0xffff_ffff, 0xffff_ffff), None);
-        assert_eq!(station_mac_address(0, 0), None);
-        assert_eq!(station_mac_address(0, 1), None, "multicast");
+        assert_eq!(station_mac_address(high, low), Ok(STATION_MAC_ADDRESS));
+        let kind = |high, low| station_mac_address(high, low).map_err(|error| error.kind());
+        assert_eq!(
+            kind(0xffff_ffff, 0xffff_ffff),
+            Err(StationMacAddressErrorKind::AllOnes)
+        );
+        assert_eq!(kind(0, 0), Err(StationMacAddressErrorKind::AllZero));
+        assert_eq!(kind(0, 1), Err(StationMacAddressErrorKind::Multicast));
         assert_eq!(
             StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).map(<[u8; 6]>::from),
-            Some([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c])
+            Ok([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c])
         );
-        assert_eq!(StationMacAddress::new([0; 6]), None);
-        assert_eq!(StationMacAddress::new([0xff; 6]), None);
+        let refused = |octets| {
+            let error = StationMacAddress::new(octets).unwrap_err();
+            assert_eq!(error.clone().into_inner(), octets, "the octets come back");
+            error.kind()
+        };
+        assert_eq!(refused([0; 6]), StationMacAddressErrorKind::AllZero);
+        assert_eq!(refused([0xff; 6]), StationMacAddressErrorKind::AllOnes);
         assert_eq!(
-            StationMacAddress::new([0x01, 0, 0, 0, 0, 1]),
-            None,
-            "multicast"
+            refused([0x01, 0, 0, 0, 0, 1]),
+            StationMacAddressErrorKind::Multicast
         );
         assert_eq!(
-            StationMacAddress::new([0xff, 0xff, 0xff, 0xff, 0xff, 0xfe]),
-            None,
-            "multicast"
+            refused([0xff, 0xff, 0xff, 0xff, 0xff, 0xfe]),
+            StationMacAddressErrorKind::Multicast
         );
-        assert!(StationMacAddress::new([0xfe, 0xff, 0xff, 0xff, 0xff, 0xff]).is_some());
-        assert!(StationMacAddress::new([0, 0, 0, 0, 0, 1]).is_some());
+        assert!(StationMacAddress::new([0xfe, 0xff, 0xff, 0xff, 0xff, 0xff]).is_ok());
+        assert!(StationMacAddress::new([0, 0, 0, 0, 0, 1]).is_ok());
+    }
+
+    #[test]
+    fn a_refused_station_address_says_why_in_its_own_message() {
+        use std::string::ToString;
+        let message = |octets| StationMacAddress::new(octets).unwrap_err().to_string();
+        assert_eq!(message([0; 6]), "the station address is all zeros");
+        assert_eq!(message([0xff; 6]), "the station address is all ones");
+        assert_eq!(
+            message([1, 0, 0, 0, 0, 1]),
+            "the station address is a multicast address"
+        );
     }
 
     #[test]
@@ -924,7 +1012,7 @@ mod tests {
                 network_interface_controller.register(registers::MAC_ADDRESS_0_HIGH_REGISTER),
                 network_interface_controller.register(registers::MAC_ADDRESS_0_LOW_REGISTER)
             ),
-            Some(STATION_MAC_ADDRESS)
+            Ok(STATION_MAC_ADDRESS)
         );
         // the board's bus: fixed burst, no PBLx8, 16-beat bursts, threshold mode.
         assert_ne!(

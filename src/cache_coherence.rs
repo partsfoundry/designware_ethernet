@@ -263,7 +263,10 @@ mod tests {
 
     const PHYSICAL_ADDRESS: u64 = 0x4800_0000;
     const STATION_MAC_ADDRESS: StationMacAddress =
-        StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
+        match StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]) {
+            Ok(station) => station,
+            Err(_) => panic!("a station address"),
+        };
     const GIGABIT: Link = Link {
         speed: LinkSpeed::OneGigabitPerSecond,
         full_duplex: true,

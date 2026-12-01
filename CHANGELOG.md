@@ -5,6 +5,17 @@ sentence beside it.
 
 ## Unreleased
 
+- Breaking: `StationMacAddress::new` and `network_interface_controller::station_mac_address` return
+  a `Result` whose `StationMacAddressError` says which of the three causes refused the octets (all
+  zeros, all ones, multicast) through `kind()` and hands them back through `into_inner`; before,
+  each returned `None` for all three. Under the library's error convention (decision 0329), an
+  `Option` answers only an absence with one cause.
+- Breaking: the error variants with named fields (`bring_up::Error::Silent` and
+  `UnknownPhysicalLayerDevice`, `network_interface_controller::Error::RegionOutOfReach`,
+  `management_data_io::Error::Timeout`) are `#[non_exhaustive]`, so a field can be added later
+  without a break, and `bring_up::Error::NotCoherent` names its verdict in a `verdict` field, since
+  a tuple variant holds only a wrapped error (decision 0329, rules 4 and 5). The bring-up's
+  `# Errors` section lists each variant it returns.
 - `bring_up::Error`, `network_interface_controller::Error`, `management_data_io::Error`,
   `TransmitError` and `StartError` implement `Display` and `core::error::Error`, under the library's
   error convention (decision 0329). `bring_up::Error` returns the MDIO or controller error it wraps

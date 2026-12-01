@@ -904,15 +904,34 @@ fn every_error_says_its_own_failure_in_lower_case() {
         bring_up::Error::ManagementDataIo(mdio).to_string(),
         bring_up::Error::UnknownPhysicalLayerDevice { id: 0x4f51_e91b }.to_string(),
         bring_up::Error::Controller(network_interface_controller::Error::ResetTimeout).to_string(),
-        bring_up::Error::NotCoherent(cache_coherence::Verdict::Coherent).to_string(),
-        bring_up::Error::NotCoherent(cache_coherence::Verdict::DeviceCannotSeeCpuWrites)
-            .to_string(),
-        bring_up::Error::NotCoherent(cache_coherence::Verdict::CpuCannotSeeDeviceWrites)
-            .to_string(),
-        bring_up::Error::NotCoherent(cache_coherence::Verdict::ReceivedPayloadStale).to_string(),
-        bring_up::Error::NotCoherent(cache_coherence::Verdict::TransmittedPayloadStale).to_string(),
-        bring_up::Error::NotCoherent(cache_coherence::Verdict::BusError).to_string(),
-        bring_up::Error::NotCoherent(cache_coherence::Verdict::Inconclusive).to_string(),
+        bring_up::Error::NotCoherent {
+            verdict: cache_coherence::Verdict::Coherent,
+        }
+        .to_string(),
+        bring_up::Error::NotCoherent {
+            verdict: cache_coherence::Verdict::DeviceCannotSeeCpuWrites,
+        }
+        .to_string(),
+        bring_up::Error::NotCoherent {
+            verdict: cache_coherence::Verdict::CpuCannotSeeDeviceWrites,
+        }
+        .to_string(),
+        bring_up::Error::NotCoherent {
+            verdict: cache_coherence::Verdict::ReceivedPayloadStale,
+        }
+        .to_string(),
+        bring_up::Error::NotCoherent {
+            verdict: cache_coherence::Verdict::TransmittedPayloadStale,
+        }
+        .to_string(),
+        bring_up::Error::NotCoherent {
+            verdict: cache_coherence::Verdict::BusError,
+        }
+        .to_string(),
+        bring_up::Error::NotCoherent {
+            verdict: cache_coherence::Verdict::Inconclusive,
+        }
+        .to_string(),
         network_interface_controller::Error::ResetTimeout.to_string(),
         network_interface_controller::Error::RegionOutOfReach {
             direct_memory_access_physical_address_bits: 40,
@@ -965,8 +984,10 @@ fn the_bring_up_error_returns_what_it_wraps_from_source() {
     );
     assert!(bring_up::Error::NoStationAddress.source().is_none());
     assert!(
-        bring_up::Error::NotCoherent(cache_coherence::Verdict::BusError)
-            .source()
-            .is_none()
+        bring_up::Error::NotCoherent {
+            verdict: cache_coherence::Verdict::BusError
+        }
+        .source()
+        .is_none()
     );
 }
