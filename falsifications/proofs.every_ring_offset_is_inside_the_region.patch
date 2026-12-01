@@ -8,12 +8,12 @@ Expected to fail: the harness's first assertion, on any index of 256 or more.
 diff --git a/src/layout.rs b/src/layout.rs
 --- a/src/layout.rs
 +++ b/src/layout.rs
-@@ -29,7 +29,7 @@
- }
- /// Receive descriptor `index`'s offset.
- pub const fn receive_descriptor(index: u16) -> u64 {
--    RECEIVE_RING + (index % RECEIVE_ENTRIES) as u64 * DESCRIPTOR_BYTES
-+    RECEIVE_RING + index as u64 * DESCRIPTOR_BYTES
- }
- /// Transmit descriptor `index`'s offset.
- pub const fn transmit_descriptor(index: u16) -> u64 {
+@@ -102,7 +102,7 @@
+     /// Receive descriptor `index`'s offset, reduced the same way.
+     pub const fn receive_descriptor(index: u16) -> u64 {
+         let () = Self::RINGS_FIT_THEIR_PAGES;
+-        RECEIVE_RING + (index % RECEIVE_RING_ENTRIES) as u64 * DESCRIPTOR_BYTES
++        RECEIVE_RING + index as u64 * DESCRIPTOR_BYTES
+     }
+     /// Transmit descriptor `index`'s offset, reduced the same way.
+     pub const fn transmit_descriptor(index: u16) -> u64 {

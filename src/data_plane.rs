@@ -15,8 +15,9 @@ use memory_address_kinds::VirtualDeviceAddress;
 /// else. Its implementation is the one `unsafe` a caller writes; every call into the crate is safe.
 ///
 /// What the crate guarantees: every offset is in bytes from the region's base, lies inside
-/// [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`] (the Kani harnesses prove it), and is a multiple
-/// of 8 for the `u64` methods. A [`DataPlane`] stops the device's DMA before it gives the region
+/// [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`], or inside the
+/// [`DirectMemoryAccessRegionBytes::REGION_BYTES`] of a region that states it (the Kani
+/// harnesses prove it), and is a multiple of 8 for the `u64` methods. A [`DataPlane`] stops the device's DMA before it gives the region
 /// up. What may be assumed: device DMA is coherent with the CPU's caches, so an implementation does
 /// no cache maintenance; [`cache_coherence`](crate::cache_coherence) measures it once per bring-up
 /// and refuses a machine that is not coherent before any frame moves.
@@ -59,6 +60,26 @@ pub unsafe trait DirectMemoryAccessRegion {
     fn read_bytes(&self, offset: u64, out: &mut [u8]);
     /// Copy `source` to `offset`, by volatile stores.
     fn write_bytes(&mut self, offset: u64, source: &[u8]);
+}
+
+/// **How many bytes a [`DirectMemoryAccessRegion`] holds**, which rings of sizes the caller
+/// chooses need: [`DataPlane::with_ring_entries`] and
+/// [`configure_with_ring_entries`](crate::network_interface_controller::configure_with_ring_entries)
+/// take a region that implements it, and
+/// [`bring_up_with_motorcomm_yt8531_and_ring_entries`](crate::bring_up::bring_up_with_motorcomm_yt8531_and_ring_entries)
+/// a [`Port`](crate::bring_up::Port) that does. A [`layout::RegionLayout`] larger than
+/// `REGION_BYTES` does not compile there, so a region is never handed rings it has no room for.
+/// The default rings need neither.
+///
+/// # Safety
+///
+/// On a [`DirectMemoryAccessRegion`], every promise of its `# Safety` section holds for every
+/// offset below `REGION_BYTES`, not only below [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`]. On a
+/// [`Port`](crate::bring_up::Port), the same holds for every region it lends.
+#[allow(unsafe_code)]
+pub unsafe trait DirectMemoryAccessRegionBytes {
+    /// How many bytes the region holds, all of them covered by the `# Safety` promises.
+    const REGION_BYTES: u64;
 }
 
 /// **The two tail pointer registers, and the ordering between them and the region.** Whoever
@@ -231,8 +252,12 @@ pub(crate) fn stop_channels(hardware: &mut impl Hardware, pending: u32) -> u32 {
     }
 }
 
-/// Do the ring base and length registers name the rings of the region at `bus_address`?
-fn rings_are_at(hardware: &mut impl Hardware, bus_address: u64) -> bool {
+/// Do the ring base and length registers name the rings of the region at `bus_address`, of
+/// `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES` descriptors?
+fn rings_are_at<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(
+    hardware: &mut impl Hardware,
+    bus_address: u64,
+) -> bool {
     fn base(hardware: &mut impl Hardware, high: u32, low: u32) -> u64 {
         u64::from(hardware.read(high)) << 32 | u64::from(hardware.read(low))
     }
@@ -249,9 +274,9 @@ fn rings_are_at(hardware: &mut impl Hardware, bus_address: u64) -> bool {
     transmit == bus_address.wrapping_add(layout::TRANSMIT_RING)
         && receive == bus_address.wrapping_add(layout::RECEIVE_RING)
         && hardware.read(registers::CHANNEL_TRANSMIT_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER)
-            == u32::from(TRANSMIT_ENTRIES) - 1
+            == u32::from(TRANSMIT_RING_ENTRIES) - 1
         && hardware.read(registers::CHANNEL_RECEIVE_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER)
-            == u32::from(RECEIVE_ENTRIES) - 1
+            == u32::from(RECEIVE_RING_ENTRIES) - 1
 }
 
 /// **The data plane**: the region and the channel it owns, and the receive and transmit loop over
@@ -268,6 +293,9 @@ fn rings_are_at(hardware: &mut impl Hardware, bus_address: u64) -> bool {
 /// the one just behind [`DataPlane::receive_cursor`], is always held back, so that "the device has
 /// every descriptor" and "the device has none" are never the same tail address; each received frame
 /// reposts it and holds back the slot just consumed.
+///
+/// The rings hold `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES` descriptors, by default
+/// [`RECEIVE_ENTRIES`] and [`TRANSMIT_ENTRIES`]; [`DataPlane::with_ring_entries`] takes others.
 ///
 /// # Dropping and leaking
 ///
@@ -287,8 +315,13 @@ fn rings_are_at(hardware: &mut impl Hardware, bus_address: u64) -> bool {
 /// controller (another data plane, or a caller who restarts the DMA itself) can undo every stop
 /// here; the crate cannot see one, and does not try.
 #[derive(Debug)]
-pub struct DataPlane<R: DirectMemoryAccessRegion, C: Hardware + Tails> {
-    rings: Rings,
+pub struct DataPlane<
+    R: DirectMemoryAccessRegion,
+    C: Hardware + Tails,
+    const RECEIVE_RING_ENTRIES: u16 = { RECEIVE_ENTRIES },
+    const TRANSMIT_RING_ENTRIES: u16 = { TRANSMIT_ENTRIES },
+> {
+    rings: Rings<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>,
     /// The region and the channel; `None` only once [`DataPlane::stop`] has handed them back or
     /// the drop has taken them.
     parts: Option<(R, C)>,
@@ -302,9 +335,76 @@ pub struct DataPlane<R: DirectMemoryAccessRegion, C: Hardware + Tails> {
 }
 
 impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
-    /// A data plane over `region`, driving the device through `channel`. It touches neither:
-    /// [`DataPlane::start`] does.
+    /// A data plane over `region`, driving the device through `channel`, with the default ring
+    /// sizes. It touches neither: [`DataPlane::start`] does.
     pub fn new(region: R, channel: C) -> DataPlane<R, C> {
+        DataPlane::over(region, channel)
+    }
+}
+
+impl<
+    R: DirectMemoryAccessRegion + DirectMemoryAccessRegionBytes,
+    C: Hardware + Tails,
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+> DataPlane<R, C, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>
+{
+    /// [`DataPlane::new`] for rings of the sizes the type names, over a region that states its
+    /// size. Sizes [`layout::RegionLayout`] refuses, or a layout over its `REGION_BYTES`, do not
+    /// compile: the second example is the first with a region of the default layout's size.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use designware_ethernet_quality_of_service::{layout::RegionLayout, *};
+    /// use memory_address_kinds::VirtualDeviceAddress; struct Region; struct Channel;
+    /// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
+    /// unsafe impl DirectMemoryAccessRegionBytes for Region { const REGION_BYTES: u64 = RegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+    /// unsafe impl DirectMemoryAccessRegion for Region {
+    ///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
+    ///     fn read_u64(&self, _: u64) -> u64 { 0 }
+    ///     fn write_u64(&mut self, _: u64, _: u64) {}
+    ///     fn read_bytes(&self, _: u64, out: &mut [u8]) { out.fill(0) }
+    ///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
+    /// }
+    /// impl Hardware for Channel { fn read(&mut self, _: u32) -> u32 { 0 } fn write(&mut self, _: u32, _: u32) {} fn delay_microseconds(&mut self, _: u64) {} }
+    /// impl Tails for Channel { fn set_receive_tail(&mut self, _: u32) {} fn set_transmit_tail(&mut self, _: u32) {} fn barrier(&mut self) {} }
+    /// let data_plane = DataPlane::<_, _, 256, 64>::with_ring_entries(Region, Channel);
+    /// assert_eq!(data_plane.receive_cursor(), 0);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use designware_ethernet_quality_of_service::{layout, *};
+    /// use memory_address_kinds::VirtualDeviceAddress; struct Region; struct Channel;
+    /// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
+    /// unsafe impl DirectMemoryAccessRegionBytes for Region { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+    /// unsafe impl DirectMemoryAccessRegion for Region {
+    ///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
+    ///     fn read_u64(&self, _: u64) -> u64 { 0 }
+    ///     fn write_u64(&mut self, _: u64, _: u64) {}
+    ///     fn read_bytes(&self, _: u64, out: &mut [u8]) { out.fill(0) }
+    ///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
+    /// }
+    /// impl Hardware for Channel { fn read(&mut self, _: u32) -> u32 { 0 } fn write(&mut self, _: u32, _: u32) {} fn delay_microseconds(&mut self, _: u64) {} }
+    /// impl Tails for Channel { fn set_receive_tail(&mut self, _: u32) {} fn set_transmit_tail(&mut self, _: u32) {} fn barrier(&mut self) {} }
+    /// let _ = DataPlane::<_, _, 256, 64>::with_ring_entries(Region, Channel);
+    /// ```
+    pub fn with_ring_entries(region: R, channel: C) -> Self {
+        region_holds_layout::<R, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>();
+        DataPlane::over(region, channel)
+    }
+}
+
+impl<
+    R: DirectMemoryAccessRegion,
+    C: Hardware + Tails,
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+> DataPlane<R, C, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>
+{
+    /// A data plane over `region` and `channel` with nothing started and nothing touched.
+    fn over(region: R, channel: C) -> Self {
+        let () = layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::RINGS_FIT_THEIR_PAGES;
         DataPlane {
             rings: Rings::new(),
             parts: Some((region, channel)),
@@ -372,7 +472,7 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
         self.running = false;
         let (region, channel) = self.parts.as_mut().expect("parts present");
         let bus_address = region.direct_memory_access_bus_address().get();
-        if !rings_are_at(channel, bus_address) {
+        if !rings_are_at::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(channel, bus_address) {
             return Err(StartError::RingsElsewhere);
         }
         self.touched = true;
@@ -380,7 +480,10 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
         if self.stopping != 0 {
             return Err(StartError::DidNotStop);
         }
-        network_interface_controller::program_descriptor_rings(channel, bus_address);
+        network_interface_controller::program_descriptor_rings::<
+            RECEIVE_RING_ENTRIES,
+            TRANSMIT_RING_ENTRIES,
+        >(channel, bus_address);
         self.rings.post(region, channel);
         let receive = channel.read(registers::CHANNEL_RECEIVE_CONTROL_REGISTER);
         channel.write(
@@ -400,7 +503,7 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
     /// written nothing new or the data plane is not started. A descriptor that holds no frame to
     /// deliver (an error, a context descriptor, a frame spanning descriptors, a length it could not
     /// have meant) is consumed and counted in `dropped` and the next tried, so one bad frame cannot
-    /// stall the ring. One call looks at no more than [`RECEIVE_ENTRIES`] descriptors, so a device
+    /// stall the ring. One call looks at no more than the receive ring's descriptors, so a device
     /// that keeps refilling the ring with error frames makes it return `None` and the caller polls
     /// again.
     ///
@@ -492,15 +595,21 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
         if self.stopping != 0 {
             return false;
         }
-        network_interface_controller::program_descriptor_rings(
-            channel,
-            region.direct_memory_access_bus_address().get(),
-        );
+        network_interface_controller::program_descriptor_rings::<
+            RECEIVE_RING_ENTRIES,
+            TRANSMIT_RING_ENTRIES,
+        >(channel, region.direct_memory_access_bus_address().get());
         true
     }
 }
 
-impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> Drop for DataPlane<R, C> {
+impl<
+    R: DirectMemoryAccessRegion,
+    C: Hardware + Tails,
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+> Drop for DataPlane<R, C, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>
+{
     fn drop(&mut self) {
         if !self.quiesce() {
             // The device may still write the region: never release it.
@@ -510,9 +619,10 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> Drop for DataPlane<R, C> 
 }
 
 /// **The ring cursors and counters**, and the receive and transmit loop over a region and its
-/// tails: what [`DataPlane`] runs, and what the coherence probe runs over a region it borrows.
+/// tails, for rings of `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES` descriptors: what
+/// [`DataPlane`] runs, and what the coherence probe runs over a region it borrows.
 #[derive(Debug)]
-pub(crate) struct Rings {
+pub(crate) struct Rings<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16> {
     receive_next: u16,
     transmit_next: u16,
     transmit_clean: u16,
@@ -520,9 +630,11 @@ pub(crate) struct Rings {
     dropped_for_lack_of_room: u32,
 }
 
-impl Rings {
+impl<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>
+    Rings<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>
+{
     /// Cursors at slot 0 and nothing counted.
-    pub(crate) const fn new() -> Rings {
+    pub(crate) const fn new() -> Self {
         Rings {
             receive_next: 0,
             transmit_next: 0,
@@ -532,14 +644,35 @@ impl Rings {
         }
     }
 
+    /// Receive descriptor `index`'s offset in this layout.
+    const fn layout_receive_descriptor(index: u16) -> u64 {
+        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_descriptor(
+            index,
+        )
+    }
+    /// Transmit descriptor `index`'s offset in this layout.
+    const fn layout_transmit_descriptor(index: u16) -> u64 {
+        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::transmit_descriptor(
+            index,
+        )
+    }
+    /// Receive buffer `index`'s offset in this layout.
+    const fn layout_receive_buffer(index: u16) -> u64 {
+        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(index)
+    }
+    /// Transmit buffer `index`'s offset in this layout.
+    const fn layout_transmit_buffer(index: u16) -> u64 {
+        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::transmit_buffer(index)
+    }
+
     /// The receive tail address for a ring whose held-back slot is `slot`.
     fn receive_tail(bus_address: u64, slot: u16) -> u32 {
-        (bus_address + layout::receive_descriptor(slot)) as u32
+        (bus_address + Self::layout_receive_descriptor(slot)) as u32
     }
 
     /// The transmit tail address when `next` is the next free slot.
     fn transmit_tail(bus_address: u64, next: u16) -> u32 {
-        (bus_address + layout::transmit_descriptor(next)) as u32
+        (bus_address + Self::layout_transmit_descriptor(next)) as u32
     }
 
     /// **Post every receive descriptor but the last and clear the transmit ring.** The ring base,
@@ -555,23 +688,23 @@ impl Rings {
         self.receive_next = 0;
         self.transmit_next = 0;
         self.transmit_clean = 0;
-        for index in 0..RECEIVE_ENTRIES {
-            let descriptor = layout::receive_descriptor(index);
-            let [words_0_and_1, words_2_and_3] = if index == RECEIVE_ENTRIES - 1 {
+        for index in 0..RECEIVE_RING_ENTRIES {
+            let descriptor = Self::layout_receive_descriptor(index);
+            let [words_0_and_1, words_2_and_3] = if index == RECEIVE_RING_ENTRIES - 1 {
                 [0, 0]
             } else {
-                receive_descriptor_words(bus_address + layout::receive_buffer(index))
+                receive_descriptor_words(bus_address + Self::layout_receive_buffer(index))
             };
             region.write_u64(descriptor, words_0_and_1);
             region.write_u64(descriptor + 8, words_2_and_3);
         }
-        for index in 0..TRANSMIT_ENTRIES {
-            let descriptor = layout::transmit_descriptor(index);
+        for index in 0..TRANSMIT_RING_ENTRIES {
+            let descriptor = Self::layout_transmit_descriptor(index);
             region.write_u64(descriptor, 0);
             region.write_u64(descriptor + 8, 0);
         }
         tails.barrier();
-        tails.set_receive_tail(Rings::receive_tail(bus_address, RECEIVE_ENTRIES - 1));
+        tails.set_receive_tail(Self::receive_tail(bus_address, RECEIVE_RING_ENTRIES - 1));
     }
 
     /// [`DataPlane::receive`], over `region` and `tails`.
@@ -581,8 +714,8 @@ impl Rings {
         tails: &mut impl Tails,
         out: &mut [u8],
     ) -> Option<usize> {
-        for _ in 0..RECEIVE_ENTRIES {
-            let descriptor = layout::receive_descriptor(self.receive_next);
+        for _ in 0..RECEIVE_RING_ENTRIES {
+            let descriptor = Self::layout_receive_descriptor(self.receive_next);
             let descriptor_word_3 = (region.read_u64(descriptor + 8) >> 32) as u32;
             let verdict = receive_verdict(descriptor_word_3, out.len());
             if verdict == ReceiveVerdict::NotYet {
@@ -593,7 +726,10 @@ impl Rings {
             tails.barrier();
             let got = match verdict {
                 ReceiveVerdict::Frame(n) => {
-                    region.read_bytes(layout::receive_buffer(self.receive_next), &mut out[..n]);
+                    region.read_bytes(
+                        Self::layout_receive_buffer(self.receive_next),
+                        &mut out[..n],
+                    );
                     Some(n)
                 }
                 ReceiveVerdict::NoRoom => {
@@ -610,15 +746,15 @@ impl Rings {
             // is the device's write-back and not owned, so leaving it as it is keeps it out of the
             // device's reach until it is reposted in turn.
             let bus_address = region.direct_memory_access_bus_address().get();
-            let behind = (self.receive_next + RECEIVE_ENTRIES - 1) % RECEIVE_ENTRIES;
+            let behind = (self.receive_next + RECEIVE_RING_ENTRIES - 1) % RECEIVE_RING_ENTRIES;
             let [words_0_and_1, words_2_and_3] =
-                receive_descriptor_words(bus_address + layout::receive_buffer(behind));
-            let reposted_descriptor = layout::receive_descriptor(behind);
+                receive_descriptor_words(bus_address + Self::layout_receive_buffer(behind));
+            let reposted_descriptor = Self::layout_receive_descriptor(behind);
             region.write_u64(reposted_descriptor, words_0_and_1);
             region.write_u64(reposted_descriptor + 8, words_2_and_3);
             tails.barrier();
-            tails.set_receive_tail(Rings::receive_tail(bus_address, self.receive_next));
-            self.receive_next = (self.receive_next + 1) % RECEIVE_ENTRIES;
+            tails.set_receive_tail(Self::receive_tail(bus_address, self.receive_next));
+            self.receive_next = (self.receive_next + 1) % RECEIVE_RING_ENTRIES;
             if got.is_some() {
                 return got;
             }
@@ -628,7 +764,7 @@ impl Rings {
 
     /// [`DataPlane::is_frame_waiting`], over `region`.
     pub(crate) fn is_frame_waiting(&self, region: &impl DirectMemoryAccessRegion) -> bool {
-        let descriptor = layout::receive_descriptor(self.receive_next);
+        let descriptor = Self::layout_receive_descriptor(self.receive_next);
         let descriptor_word_3 = (region.read_u64(descriptor + 8) >> 32) as u32;
         receive_verdict(descriptor_word_3, MAXIMUM_FRAME_BYTES) != ReceiveVerdict::NotYet
     }
@@ -644,15 +780,15 @@ impl Rings {
             return Err(TransmitError::BadLength);
         }
         self.reclaim(region);
-        let next = (self.transmit_next + 1) % TRANSMIT_ENTRIES;
+        let next = (self.transmit_next + 1) % TRANSMIT_RING_ENTRIES;
         if next == self.transmit_clean {
             return Err(TransmitError::Full);
         }
         let bus_address = region.direct_memory_access_bus_address().get();
-        region.write_bytes(layout::transmit_buffer(self.transmit_next), frame);
-        let descriptor = layout::transmit_descriptor(self.transmit_next);
+        region.write_bytes(Self::layout_transmit_buffer(self.transmit_next), frame);
+        let descriptor = Self::layout_transmit_descriptor(self.transmit_next);
         let [words_0_and_1, words_2_and_3] = transmit_descriptor_words(
-            bus_address + layout::transmit_buffer(self.transmit_next),
+            bus_address + Self::layout_transmit_buffer(self.transmit_next),
             frame.len() as u16,
         );
         region.write_u64(descriptor, words_0_and_1);
@@ -660,29 +796,47 @@ impl Rings {
         region.write_u64(descriptor + 8, words_2_and_3);
         tails.barrier();
         self.transmit_next = next;
-        tails.set_transmit_tail(Rings::transmit_tail(bus_address, next));
+        tails.set_transmit_tail(Self::transmit_tail(bus_address, next));
         Ok(())
     }
 
     /// [`DataPlane::can_transmit`], over `region`.
     pub(crate) fn can_transmit(&mut self, region: &impl DirectMemoryAccessRegion) -> bool {
         self.reclaim(region);
-        (self.transmit_next + 1) % TRANSMIT_ENTRIES != self.transmit_clean
+        (self.transmit_next + 1) % TRANSMIT_RING_ENTRIES != self.transmit_clean
     }
 
     /// Move the clean cursor past every descriptor the device has handed back.
     fn reclaim(&mut self, region: &impl DirectMemoryAccessRegion) {
-        for _ in 0..TRANSMIT_ENTRIES {
+        for _ in 0..TRANSMIT_RING_ENTRIES {
             if self.transmit_clean == self.transmit_next {
                 break;
             }
             let descriptor_word_3 = (region
-                .read_u64(layout::transmit_descriptor(self.transmit_clean) + 8)
+                .read_u64(Self::layout_transmit_descriptor(self.transmit_clean) + 8)
                 >> 32) as u32;
             if descriptor_word_3 & TRANSMIT_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE != 0 {
                 break;
             }
-            self.transmit_clean = (self.transmit_clean + 1) % TRANSMIT_ENTRIES;
+            self.transmit_clean = (self.transmit_clean + 1) % TRANSMIT_RING_ENTRIES;
         }
+    }
+}
+
+/// **`R` holds the layout of rings of `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES`
+/// descriptors**, checked when the compiler builds the caller: a data plane or a configuration
+/// over a region too small for its rings does not compile. Reading it also checks the sizes
+/// ([`layout::RegionLayout`]).
+pub(crate) const fn region_holds_layout<
+    R: DirectMemoryAccessRegionBytes,
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+>() {
+    const {
+        assert!(
+            layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES
+                <= R::REGION_BYTES,
+            "the region is smaller than the layout of its rings"
+        );
     }
 }

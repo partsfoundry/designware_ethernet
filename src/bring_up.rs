@@ -14,13 +14,16 @@
 //! device can follow as an addition.
 
 use crate::cache_coherence::{self, Observation, Verdict};
-use crate::data_plane::{Rings, stop_channels};
+use crate::data_plane::{Rings, region_holds_layout, stop_channels};
 use crate::link::{Link, LinkSpeed};
 use crate::motorcomm_physical_layer_device::{self, Settings, SettingsSource};
 use crate::network_interface_controller::{
     self as controller, BusConfiguration, Identity, StationMacAddress,
 };
-use crate::{DirectMemoryAccessRegion, Hardware, Tails, layout, management_data_io, registers};
+use crate::{
+    DirectMemoryAccessRegion, DirectMemoryAccessRegionBytes, Hardware, RECEIVE_ENTRIES,
+    TRANSMIT_ENTRIES, Tails, layout, management_data_io, registers,
+};
 
 /// **What the bring-up drives**: the controller's register window (the [`Hardware`] it is), its
 /// DMA region with the tail registers beside it, and a clock. A kernel half implements it over its
@@ -292,6 +295,39 @@ pub fn bring_up_with_motorcomm_yt8531(
     inputs: &Inputs,
     account: &mut Account,
 ) -> Result<BroughtUp, Error> {
+    bring_up_at::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(port, inputs, account)
+}
+
+/// **[`bring_up_with_motorcomm_yt8531`] for rings of `RECEIVE_RING_ENTRIES` receive and
+/// `TRANSMIT_RING_ENTRIES` transmit descriptors**, the sizes of the
+/// [`DataPlane`](crate::DataPlane) that will start over the port's region. The probe and the
+/// rings it leaves programmed both use the region at that layout's size. Sizes outside the range
+/// [`RegionLayout`](crate::layout::RegionLayout) accepts, or a layout larger than the region's
+/// [`DirectMemoryAccessRegionBytes::REGION_BYTES`], do not compile; the port states it for every
+/// region it lends.
+///
+/// # Errors
+///
+/// As [`bring_up_with_motorcomm_yt8531`], with [`Error::Controller`] for a region that, at this
+/// layout's size, is out of the controller's reach.
+pub fn bring_up_with_motorcomm_yt8531_and_ring_entries<
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+>(
+    port: &mut (impl Port + DirectMemoryAccessRegionBytes),
+    inputs: &Inputs,
+    account: &mut Account,
+) -> Result<BroughtUp, Error> {
+    region_holds_layout_of::<_, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(port);
+    bring_up_at::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(port, inputs, account)
+}
+
+/// The bring-up at a layout already checked against the port's region.
+fn bring_up_at<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(
+    port: &mut impl Port,
+    inputs: &Inputs,
+    account: &mut Account,
+) -> Result<BroughtUp, Error> {
     let id = Identity::read(port);
     account.version = id.version;
     account.direct_memory_access_physical_address_bits =
@@ -320,7 +356,8 @@ pub fn bring_up_with_motorcomm_yt8531(
     // The PHY keeps its receive clock running from here on, which the reset needs.
     account.resets_microseconds[0] = controller::soft_reset(port).map_err(Error::Controller)?;
 
-    let verdict = probe(port, &id, inputs, station, account)?;
+    let verdict =
+        probe::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(port, &id, inputs, station, account)?;
 
     // The probe left the controller in loopback with a used ring: stop it and reset it before
     // acting on the verdict, so a refusal leaves no DMA running into the region.
@@ -335,10 +372,16 @@ pub fn bring_up_with_motorcomm_yt8531(
         return Err(Error::NotCoherent { verdict });
     }
 
-    zero(port);
+    zero::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(port);
     let region = port.with_region(|r, _| r.direct_memory_access_bus_address().get());
-    controller::configure_at(port, &id, &inputs.bus_configuration, region, station)
-        .map_err(Error::Controller)?;
+    controller::configure_at::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(
+        port,
+        &id,
+        &inputs.bus_configuration,
+        region,
+        station,
+    )
+    .map_err(Error::Controller)?;
 
     let link = wait_for_link(port, inputs, account)?;
     Ok(BroughtUp {
@@ -439,23 +482,29 @@ fn wait_for_link(
 
 /// **The coherence probe** (`cache_coherence`'s header): MAC loopback, one frame, the CPU's
 /// account against the device's.
-fn probe(
+fn probe<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(
     port: &mut impl Port,
     id: &Identity,
     inputs: &Inputs,
     station: StationMacAddress,
     account: &mut Account,
 ) -> Result<Verdict, Error> {
-    zero(port);
+    zero::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(port);
     let region = port.with_region(|r, _| r.direct_memory_access_bus_address().get());
-    controller::configure_at(port, id, &inputs.bus_configuration, region, station)
-        .map_err(Error::Controller)?;
+    controller::configure_at::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(
+        port,
+        id,
+        &inputs.bus_configuration,
+        region,
+        station,
+    )
+    .map_err(Error::Controller)?;
     let loopback = Link {
         speed: LinkSpeed::OneGigabitPerSecond,
         full_duplex: true,
     };
     controller::start(port, loopback, true);
-    let mut rings = Rings::new();
+    let mut rings = Rings::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::new();
     // A probe frame is a fixed 128 bytes, so `transmit` cannot refuse it for its length, and the
     // ring was just emptied, so it cannot be full; an error here would leave nothing to observe,
     // which `classify` reports as inconclusive.
@@ -475,11 +524,24 @@ fn probe(
     Ok(v)
 }
 
-/// Zero the region. A stale descriptor from the probe, or a previous wiring, would otherwise read
-/// as a received frame.
-fn zero(port: &mut impl Port) {
+/// The compile-time check that the port's regions hold the layout, for a port whose type the
+/// caller cannot name.
+const fn region_holds_layout_of<
+    R: DirectMemoryAccessRegionBytes,
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+>(
+    _region: &R,
+) {
+    region_holds_layout::<R, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>();
+}
+
+/// Zero the region, at the layout's size. A stale descriptor from the probe, or a previous wiring,
+/// would otherwise read as a received frame.
+fn zero<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(port: &mut impl Port) {
+    let bytes = layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
     port.with_region(|r, _| {
-        for offset in (0..layout::DIRECT_MEMORY_ACCESS_REGION_BYTES).step_by(8) {
+        for offset in (0..bytes).step_by(8) {
             r.write_u64(offset, 0);
         }
     });
@@ -700,7 +762,8 @@ mod tests {
         let id = Identity::read(&mut p);
         let mut account = Account::default();
         let before = p.now_microseconds();
-        probe(&mut p, &id, &inputs(), STATION, &mut account).unwrap();
+        probe::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(&mut p, &id, &inputs(), STATION, &mut account)
+            .unwrap();
         assert_eq!(
             p.now_microseconds() - before,
             cache_coherence::WAIT_MICROSECONDS
@@ -782,6 +845,37 @@ mod tests {
         let (end, earlier) = p.with(|r, _| (r.read_u64(last), r.read_u64(last - 4096)));
         assert_eq!(end, 0, "the last word");
         assert_eq!(earlier, 0, "a word a page before it");
+    }
+
+    /// A bring-up for rings of other sizes programs those lengths, zeroes the region to the end of
+    /// that layout and not past it, and leaves a data plane of the same sizes able to start.
+    #[test]
+    fn a_bring_up_for_other_ring_sizes_programs_them_and_zeroes_that_layout() {
+        type Larger = layout::RegionLayout<128, 32>;
+        let mut p = port(Memory::coherent(REGION), Some(GIGABIT));
+        let last = Larger::DIRECT_MEMORY_ACCESS_REGION_BYTES - 8;
+        p.with(|r, _| {
+            r.write_u64(last, 0xdead_beef);
+            r.write_u64(last + 8, 0xfeed);
+        });
+        let mut account = Account::default();
+        bring_up_with_motorcomm_yt8531_and_ring_entries::<128, 32>(&mut p, &inputs(), &mut account)
+            .unwrap();
+        assert!(matches!(account.coherence, Some((Verdict::Coherent, _))));
+        let (end, past) = p.with(|r, _| (r.read_u64(last), r.read_u64(last + 8)));
+        assert_eq!(end, 0, "the layout's last word");
+        assert_eq!(past, 0xfeed, "the word past the layout");
+        assert_eq!(
+            p.register(registers::CHANNEL_RECEIVE_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER),
+            127
+        );
+        assert_eq!(
+            p.register(registers::CHANNEL_TRANSMIT_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER),
+            31
+        );
+        let mut data_plane =
+            crate::DataPlane::<_, _, 128, 32>::with_ring_entries(p.region(), p.channel());
+        assert_eq!(data_plane.start(), Ok(()));
     }
 
     /// Both waits measure elapsed time, not the clock's reading: on a machine that has been up

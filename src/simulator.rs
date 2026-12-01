@@ -18,9 +18,9 @@ use crate::management_data_io::{self, ManagementDataIo};
 use crate::motorcomm_physical_layer_device::{PadDriveStrength, Settings, SettingsSource};
 use crate::network_interface_controller::{self as controller, BusConfiguration, Identity};
 use crate::{
-    DirectMemoryAccessRegion, Hardware, RECEIVE_DESCRIPTOR_WORD_3_ERROR_SUMMARY,
-    RECEIVE_DESCRIPTOR_WORD_3_FIRST_DESCRIPTOR, RECEIVE_DESCRIPTOR_WORD_3_LAST_DESCRIPTOR,
-    RECEIVE_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE,
+    DirectMemoryAccessRegion, DirectMemoryAccessRegionBytes, Hardware,
+    RECEIVE_DESCRIPTOR_WORD_3_ERROR_SUMMARY, RECEIVE_DESCRIPTOR_WORD_3_FIRST_DESCRIPTOR,
+    RECEIVE_DESCRIPTOR_WORD_3_LAST_DESCRIPTOR, RECEIVE_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE,
     TRANSMIT_DESCRIPTOR_WORD_2_BUFFER_1_LENGTH_BYTES_MASK,
     TRANSMIT_DESCRIPTOR_WORD_2_INTERRUPT_ON_COMPLETION, TRANSMIT_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE,
     Tails, layout, motorcomm_physical_layer_device, registers,
@@ -86,7 +86,7 @@ impl Memory {
     fn new(base: u64, mode: Mode) -> Memory {
         Memory {
             base,
-            dram: RefCell::new(vec![0; layout::DIRECT_MEMORY_ACCESS_REGION_BYTES as usize]),
+            dram: RefCell::new(vec![0; Cpu::REGION_BYTES as usize]),
             cache: RefCell::new(BTreeMap::new()),
             mode,
         }
@@ -138,7 +138,7 @@ impl Memory {
 
     fn offset(&self, physical_address: u64, length: usize) -> Option<u64> {
         let offset = physical_address.checked_sub(self.base)?;
-        (offset + length as u64 <= layout::DIRECT_MEMORY_ACCESS_REGION_BYTES).then_some(offset)
+        (offset + length as u64 <= Cpu::REGION_BYTES).then_some(offset)
     }
 
     /// The device reads `out.len()` bytes at `physical_address`, from memory, never from the CPU's
@@ -165,7 +165,7 @@ pub(crate) struct Cpu(Rc<Memory>);
 
 // SAFETY: the simulated device reaches the memory only through `Memory::device_read` and
 // `Memory::device_write`, at `base` plus the offset, which is the address this reports; the memory
-// is a vector of the region's length, held by the `Rc` for as long as any handle lives; nothing
+// is a vector of `REGION_BYTES`, held by the `Rc` for as long as any handle lives; nothing
 // but these methods and the simulated device touches it; and no compiler optimization can fold
 // the accesses, since every one goes through a `RefCell`.
 #[allow(unsafe_code)]
@@ -183,7 +183,7 @@ unsafe impl DirectMemoryAccessRegion for Cpu {
     }
     fn read_bytes(&self, offset: u64, out: &mut [u8]) {
         assert!(
-            offset + out.len() as u64 <= layout::DIRECT_MEMORY_ACCESS_REGION_BYTES,
+            offset + out.len() as u64 <= Self::REGION_BYTES,
             "read outside the region"
         );
         for (i, b) in out.iter_mut().enumerate() {
@@ -192,7 +192,7 @@ unsafe impl DirectMemoryAccessRegion for Cpu {
     }
     fn write_bytes(&mut self, offset: u64, source: &[u8]) {
         assert!(
-            offset + source.len() as u64 <= layout::DIRECT_MEMORY_ACCESS_REGION_BYTES,
+            offset + source.len() as u64 <= Self::REGION_BYTES,
             "write outside the region"
         );
         for (i, &b) in source.iter().enumerate() {
@@ -671,9 +671,38 @@ impl NetworkInterfaceController {
 
     /// Configure the controller over rings in its memory and leave it stopped.
     pub(crate) fn program_rings(&mut self) {
+        self.program_rings_of::<{ crate::RECEIVE_ENTRIES }, { crate::TRANSMIT_ENTRIES }>();
+    }
+
+    /// Configure the controller over rings of the given sizes in its memory and start it at
+    /// 1000 Mbit/s.
+    pub(crate) fn program_rings_of_and_start<
+        const RECEIVE_RING_ENTRIES: u16,
+        const TRANSMIT_RING_ENTRIES: u16,
+    >(
+        &mut self,
+    ) {
+        self.program_rings_of::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>();
+        controller::start(
+            self,
+            Link {
+                speed: LinkSpeed::OneGigabitPerSecond,
+                full_duplex: true,
+            },
+            false,
+        );
+    }
+
+    /// Configure the controller over rings of the given sizes in its memory and leave it stopped.
+    pub(crate) fn program_rings_of<
+        const RECEIVE_RING_ENTRIES: u16,
+        const TRANSMIT_RING_ENTRIES: u16,
+    >(
+        &mut self,
+    ) {
         let id = Identity::read(self);
         let region = self.region();
-        controller::configure(
+        controller::configure_with_ring_entries::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(
             self,
             &id,
             &BUS_CONFIGURATION,
@@ -936,6 +965,23 @@ impl Hardware for NetworkInterfaceController {
         );
         self.step();
     }
+}
+
+// SAFETY: the memory is `REGION_BYTES` long (see `Memory::new`), and the `DirectMemoryAccessRegion`
+// promises above hold for all of it.
+#[allow(unsafe_code)]
+unsafe impl DirectMemoryAccessRegionBytes for Cpu {
+    /// Large enough for rings of any size, so one simulator serves every layout.
+    const REGION_BYTES: u64 = layout::RegionLayout::<
+        { layout::MAXIMUM_RING_ENTRIES },
+        { layout::MAXIMUM_RING_ENTRIES },
+    >::DIRECT_MEMORY_ACCESS_REGION_BYTES;
+}
+
+// SAFETY: the one region this port lends is its `Cpu`, which holds `Cpu::REGION_BYTES`.
+#[allow(unsafe_code)]
+unsafe impl DirectMemoryAccessRegionBytes for NetworkInterfaceController {
+    const REGION_BYTES: u64 = Cpu::REGION_BYTES;
 }
 
 impl crate::bring_up::Port for NetworkInterfaceController {

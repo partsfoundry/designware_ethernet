@@ -1,0 +1,21 @@
+Falsifies `designware_ethernet_quality_of_service::proofs::every_ring_offset_is_inside_the_region_at_the_extreme_sizes`.
+
+The defect: the transmit buffer offset reduces its index modulo the receive ring rather than the
+transmit ring. With a 256-descriptor receive ring beside a 2-descriptor transmit ring, a transmit
+buffer index of 2 or more then addresses past the end of the region.
+
+Expected to fail: the transmit buffer assertion, at the layout of 256 receive and 2 transmit
+descriptors.
+
+diff --git a/src/layout.rs b/src/layout.rs
+--- a/src/layout.rs
++++ b/src/layout.rs
+@@ -97,7 +97,7 @@
+     }
+     /// Transmit buffer `index`'s offset, reduced the same way.
+     pub(crate) const fn transmit_buffer(index: u16) -> u64 {
+-        Self::TRANSMIT_BUFFERS + (index % TRANSMIT_RING_ENTRIES) as u64 * BUFFER_BYTES
++        Self::TRANSMIT_BUFFERS + (index % RECEIVE_RING_ENTRIES) as u64 * BUFFER_BYTES
+     }
+     /// Receive descriptor `index`'s offset, reduced the same way.
+     pub const fn receive_descriptor(index: u16) -> u64 {
