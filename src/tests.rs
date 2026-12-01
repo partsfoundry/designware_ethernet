@@ -634,6 +634,10 @@ fn dropping_a_started_data_plane_stops_the_device_before_releasing_the_region() 
 /// A channel that never reports itself stopped makes the drop leak the region rather than
 /// release memory the device may still write.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "leaks the region on purpose, which Miri reports as a leak"
+)]
 fn a_device_that_does_not_stop_makes_the_drop_leak_the_region() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
@@ -671,6 +675,10 @@ fn stop_returns_the_region_and_channel_with_the_device_stopped() {
 /// A `stop` that cannot stop the device gives the registers back in a `StopError` and leaks the
 /// region, which the device may still write: its handle is never released.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "leaks the region on purpose, which Miri reports as a leak"
+)]
 fn a_stop_that_times_out_gives_the_registers_back_and_leaks_the_region() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
