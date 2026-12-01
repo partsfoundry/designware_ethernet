@@ -241,6 +241,7 @@ pub(crate) const PHYSICAL_LAYER_DEVICE_ID_2_REGISTER: u8 = 0x03;
 pub enum Error {
     /// The busy bit stayed set for `COMMAND_LIMIT_MICROSECONDS`: the MAC's CSR clock is off, or the
     /// command never started.
+    #[non_exhaustive]
     Timeout {
         /// The physical layer device addressed, by its bus address.
         #[doc(alias = "phy")]
