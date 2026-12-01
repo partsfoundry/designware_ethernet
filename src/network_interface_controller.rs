@@ -451,8 +451,7 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
 ///
 /// ```
 /// use designware_ethernet::{network_interface_controller::*, DirectMemoryAccessRegion, Hardware, StationMacAddress};
-/// use memory_address_kinds::VirtualDeviceAddress;
-/// struct Region(u64); struct Zeroes;
+/// use memory_address_kinds::VirtualDeviceAddress; struct Region(u64); struct Zeroes;
 /// // SAFETY: no device ever reaches this memory, and the methods touch none.
 /// unsafe impl DirectMemoryAccessRegion for Region {
 ///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(self.0) }
@@ -462,9 +461,9 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
 ///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
 /// }
 /// impl Hardware for Zeroes {
-///     fn read(&mut self, _offset: u32) -> u32 { 0 }
-///     fn write(&mut self, _offset: u32, _value: u32) {}
-///     fn delay_microseconds(&mut self, _microseconds: u64) {}
+///     fn read(&mut self, _: u32) -> u32 { 0 }
+///     fn write(&mut self, _: u32, _: u32) {}
+///     fn delay_microseconds(&mut self, _: u64) {}
 /// }
 /// let (mut hardware, bus) = (Zeroes, BusConfiguration::new(16, 16));
 /// let (id, station) = (Identity::read(&mut hardware), StationMacAddress::new([2, 0, 0, 0, 0, 1]).unwrap());
