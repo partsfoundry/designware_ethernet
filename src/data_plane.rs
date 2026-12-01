@@ -113,6 +113,18 @@ pub enum TransmitError {
     NotStarted,
 }
 
+impl core::fmt::Display for TransmitError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            TransmitError::BadLength => "the frame is empty or longer than the largest frame",
+            TransmitError::Full => "every transmit descriptor is still the device's",
+            TransmitError::NotStarted => "the data plane has not started",
+        })
+    }
+}
+
+impl core::error::Error for TransmitError {}
+
 /// The device's DMA did not stop: [`DataPlane::stop`] cleared both channels' start bits and a
 /// channel had not raised its process-stopped bit when the stop limit ran out. The region was
 /// leaked with `core::mem::forget` rather than released, since the device may still write it; the
@@ -153,6 +165,19 @@ pub enum StartError {
     /// be rewritten under it. The data plane is not started, and dropping it tries the stop again.
     DidNotStop,
 }
+
+impl core::fmt::Display for StartError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            StartError::RingsElsewhere => {
+                "the controller's ring registers do not name this region's rings"
+            }
+            StartError::DidNotStop => "a DMA channel did not stop within the stop limit",
+        })
+    }
+}
+
+impl core::error::Error for StartError {}
 
 /// How long [`stop_channels`] waits for the channels to report themselves stopped.
 const STOP_LIMIT_MICROSECONDS: u64 = 10_000;

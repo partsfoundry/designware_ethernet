@@ -32,6 +32,25 @@ pub enum Error {
     FlushTimeout,
 }
 
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::ResetTimeout => {
+                f.write_str("the software reset did not complete within the reset limit")
+            }
+            Error::RegionOutOfReach {
+                direct_memory_access_physical_address_bits,
+            } => write!(
+                f,
+                "the DMA region is past the controller's {direct_memory_access_physical_address_bits}-bit addresses or straddles a 4 GiB boundary"
+            ),
+            Error::FlushTimeout => f.write_str("the transmit queue did not finish flushing"),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
+
 /// How long the software reset may take: OpenBSD's 30000 polls 10 µs apart.
 pub const RESET_LIMIT_MICROSECONDS: u64 = 300_000;
 
