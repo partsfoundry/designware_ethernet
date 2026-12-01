@@ -909,7 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_station_address_says_why_in_its_own_message() {
+    fn a_refused_station_mac_address_says_why_in_its_own_message() {
         use std::string::ToString;
         let message = |octets| StationMacAddress::new(octets).unwrap_err().to_string();
         assert_eq!(message([0; 6]), "the station address is all zeros");

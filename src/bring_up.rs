@@ -255,17 +255,12 @@ pub struct BroughtUp {
 ///
 /// # Errors
 ///
-/// The first [`Error`] the sequence meets; `account` holds what it saw until then:
-///
-/// - [`Error::Silent`] when the version register reads zero or all ones;
-/// - [`Error::NoStationAddress`] when `inputs` names no station address and the address registers
-///   hold none [`StationMacAddress::new`] accepts;
-/// - [`Error::ManagementDataIo`] when an MDIO command does not complete;
-/// - [`Error::UnknownPhysicalLayerDevice`] when the physical layer device is not a `YT8531`;
-/// - [`Error::Controller`] when a reset does not complete or the region is out of the controller's
-///   reach;
-/// - [`Error::NotCoherent`] when the coherence probe's verdict is not coherent, or is
-///   inconclusive and `inputs` does not accept that.
+/// The first [`Error`] the sequence meets, with `account` holding what it saw until then:
+/// [`Error::Silent`] for a version register of zeros or ones; [`Error::NoStationAddress`] when
+/// neither `inputs` nor the address registers hold an address; [`Error::ManagementDataIo`] for an
+/// MDIO command that does not complete; [`Error::UnknownPhysicalLayerDevice`];
+/// [`Error::Controller`] for a reset that does not complete or a region out of reach; and
+/// [`Error::NotCoherent`] for a probe that is not coherent, or inconclusive unaccepted.
 ///
 /// # Examples
 ///
