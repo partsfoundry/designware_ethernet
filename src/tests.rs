@@ -891,7 +891,7 @@ fn a_receive_channel_that_will_not_stop_refuses_the_start_alone() {
 #[test]
 fn every_error_says_its_own_failure_in_lower_case() {
     use std::string::{String, ToString};
-    let mdio = management_data_io::Error::Timeout {
+    let timeout = management_data_io::Error::Timeout {
         physical_layer_device_bus_address: 3,
         register: 17,
     };
@@ -901,7 +901,7 @@ fn every_error_says_its_own_failure_in_lower_case() {
         }
         .to_string(),
         bring_up::Error::NoStationAddress.to_string(),
-        bring_up::Error::ManagementDataIo(mdio).to_string(),
+        bring_up::Error::ManagementDataIo(timeout).to_string(),
         bring_up::Error::UnknownPhysicalLayerDevice { id: 0x4f51_e91b }.to_string(),
         bring_up::Error::Controller(network_interface_controller::Error::ResetTimeout).to_string(),
         bring_up::Error::NotCoherent {
@@ -938,7 +938,7 @@ fn every_error_says_its_own_failure_in_lower_case() {
         }
         .to_string(),
         network_interface_controller::Error::FlushTimeout.to_string(),
-        mdio.to_string(),
+        timeout.to_string(),
         TransmitError::BadLength.to_string(),
         TransmitError::Full.to_string(),
         TransmitError::NotStarted.to_string(),
@@ -965,14 +965,14 @@ fn every_error_says_its_own_failure_in_lower_case() {
 fn the_bring_up_error_returns_what_it_wraps_from_source() {
     use core::error::Error as _;
     use std::string::ToString;
-    let mdio = management_data_io::Error::Timeout {
+    let timeout = management_data_io::Error::Timeout {
         physical_layer_device_bus_address: 3,
         register: 17,
     };
-    let wrapped = bring_up::Error::ManagementDataIo(mdio);
+    let wrapped = bring_up::Error::ManagementDataIo(timeout);
     assert_eq!(
         wrapped.source().map(|source| source.to_string()),
-        Some(mdio.to_string())
+        Some(timeout.to_string())
     );
     assert!(!wrapped.to_string().contains("register 17"));
     let controller = network_interface_controller::Error::FlushTimeout;
