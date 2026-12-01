@@ -18,8 +18,8 @@ sentence beside it.
   `# Errors` section lists each variant it returns.
 - `bring_up::Error`, `network_interface_controller::Error`, `management_data_io::Error`,
   `TransmitError` and `StartError` implement `Display` and `core::error::Error`, under the library's
-  error convention (decision 0329). `bring_up::Error` returns the MDIO or controller error it wraps
-  from `source` and leaves it out of its own message.
+  error convention (decision 0329). `bring_up::Error` returns the management data input/output
+  (MDIO) or controller error it wraps from `source`, and leaves it out of its own message.
 - Breaking: the crate takes the name `designware_ethernet_quality_of_service`, because it drives the
   Synopsys DesignWare Ethernet QoS controller (4.x and 5.x) only, and not the gigabit media access controller (GMAC) or the 10-gigabit media access controller. The
   repository moves to `partsfoundry/designware_ethernet_quality_of_service`. No release carried
