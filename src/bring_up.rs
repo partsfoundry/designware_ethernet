@@ -304,7 +304,32 @@ pub fn bring_up_with_motorcomm_yt8531(
 /// rings it leaves programmed both use the region at that layout's size. Sizes outside the range
 /// [`RegionLayout`](crate::layout::RegionLayout) accepts, or a layout larger than the region's
 /// [`DirectMemoryAccessRegionBytes::REGION_BYTES`], do not compile; the port states it for every
-/// region it lends.
+/// region it lends. This port's region holds only the default layout:
+///
+/// ```compile_fail
+/// use designware_ethernet_quality_of_service::{bring_up::*, layout, *};
+/// use memory_address_kinds::VirtualDeviceAddress; struct Board;
+/// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
+/// unsafe impl DirectMemoryAccessRegionBytes for Board { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+/// unsafe impl DirectMemoryAccessRegion for Board {
+///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
+///     fn read_u64(&self, _: u64) -> u64 { 0 }
+///     fn write_u64(&mut self, _: u64, _: u64) {}
+///     fn read_bytes(&self, _: u64, out: &mut [u8]) { out.fill(0) }
+///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
+/// }
+/// impl Hardware for Board { fn read(&mut self, _: u32) -> u32 { 0 } fn write(&mut self, _: u32, _: u32) {} fn delay_microseconds(&mut self, _: u64) {} }
+/// impl Tails for Board { fn set_receive_tail(&mut self, _: u32) {} fn set_transmit_tail(&mut self, _: u32) {} fn barrier(&mut self) {} }
+/// impl Port for Board {
+///     type Region<'a> = Board; type Tails<'a> = Board;
+///     fn with_region<T>(&mut self, _: impl FnOnce(&mut Board, &mut Board) -> T) -> T { unimplemented!() }
+///     fn now_microseconds(&mut self) -> u64 { 0 }
+/// }
+/// fn start(board: &mut Board, inputs: &Inputs) -> Result<BroughtUp, Error> {
+///     bring_up_with_motorcomm_yt8531_and_ring_entries::<256, 64>(board, inputs, &mut Account::default())
+/// }
+/// let _ = start as fn(&mut Board, &Inputs) -> Result<BroughtUp, Error>;
+/// ```
 ///
 /// # Errors
 ///

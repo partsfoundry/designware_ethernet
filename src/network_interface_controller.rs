@@ -584,7 +584,26 @@ pub fn configure(
 /// transmit descriptors**, the sizes of the
 /// [`DataPlane`](crate::DataPlane) that will start over `region`. Sizes outside the range
 /// [`RegionLayout`] accepts, or a layout larger than the region's
-/// [`DirectMemoryAccessRegionBytes::REGION_BYTES`], do not compile.
+/// [`DirectMemoryAccessRegionBytes::REGION_BYTES`], do not compile. This region holds only the
+/// default layout (with `RegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES` it compiles):
+///
+/// ```compile_fail
+/// use designware_ethernet_quality_of_service::{layout, network_interface_controller::*, *};
+/// use memory_address_kinds::VirtualDeviceAddress; struct Region; struct Zeroes;
+/// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
+/// unsafe impl DirectMemoryAccessRegionBytes for Region { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+/// unsafe impl DirectMemoryAccessRegion for Region {
+///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
+///     fn read_u64(&self, _: u64) -> u64 { 0 }
+///     fn write_u64(&mut self, _: u64, _: u64) {}
+///     fn read_bytes(&self, _: u64, out: &mut [u8]) { out.fill(0) }
+///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
+/// }
+/// impl Hardware for Zeroes { fn read(&mut self, _: u32) -> u32 { 0 } fn write(&mut self, _: u32, _: u32) {} fn delay_microseconds(&mut self, _: u64) {} }
+/// let (mut hardware, bus) = (Zeroes, BusConfiguration::new(16, 16));
+/// let (id, station) = (Identity::read(&mut hardware), StationMacAddress::new([2, 0, 0, 0, 0, 1]).unwrap());
+/// configure_with_ring_entries::<256, 64>(&mut hardware, &id, &bus, &Region, station).unwrap();
+/// ```
 ///
 /// # Errors
 ///
