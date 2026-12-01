@@ -250,6 +250,22 @@ pub enum Error {
     },
 }
 
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Timeout {
+                physical_layer_device_bus_address,
+                register,
+            } => write!(
+                f,
+                "the MDIO command to register {register} of the physical layer device at bus address {physical_layer_device_bus_address} stayed busy past the command limit"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
+
 /// **An MDIO command word**: the clock range, the physical layer device and register addresses, the operation, and
 /// the busy bit that starts it. Out-of-range addresses are reduced to the field (5 bits each)
 /// rather than spilling into the neighbors. It builds the word and sends nothing.

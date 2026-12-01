@@ -198,6 +198,19 @@ pub enum Verdict {
     Inconclusive,
 }
 
+/// What `verdict` says, in lower case with no closing period, for an error's message.
+pub(crate) const fn verdict_text(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Coherent => "coherent in both directions",
+        Verdict::DeviceCannotSeeCpuWrites => "the device cannot see the CPU's writes",
+        Verdict::CpuCannotSeeDeviceWrites => "the CPU cannot see the device's writes",
+        Verdict::ReceivedPayloadStale => "the received payload was stale",
+        Verdict::TransmittedPayloadStale => "the transmitted payload was stale",
+        Verdict::BusError => "the DMA reported a fatal bus error",
+        Verdict::Inconclusive => "the loopback never ran, so the probe measured nothing",
+    }
+}
+
 /// **Compare the two accounts.**
 pub fn classify(observation: &Observation) -> Verdict {
     let status = observation.status;

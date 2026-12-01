@@ -885,3 +885,88 @@ fn a_receive_channel_that_will_not_stop_refuses_the_start_alone() {
     );
     assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
 }
+
+/// Every error message of the crate, each in lower case with no closing period, and none repeated,
+/// so each variant says which failure it is.
+#[test]
+fn every_error_says_its_own_failure_in_lower_case() {
+    use std::string::{String, ToString};
+    let timeout = management_data_io::Error::Timeout {
+        physical_layer_device_bus_address: 3,
+        register: 17,
+    };
+    let messages: Vec<String> = vec![
+        bring_up::Error::Silent {
+            version: 0xffff_ffff,
+        }
+        .to_string(),
+        bring_up::Error::NoStationAddress.to_string(),
+        bring_up::Error::ManagementDataIo(timeout).to_string(),
+        bring_up::Error::UnknownPhysicalLayerDevice { id: 0x4f51_e91b }.to_string(),
+        bring_up::Error::Controller(network_interface_controller::Error::ResetTimeout).to_string(),
+        bring_up::Error::NotCoherent(cache_coherence::Verdict::Coherent).to_string(),
+        bring_up::Error::NotCoherent(cache_coherence::Verdict::DeviceCannotSeeCpuWrites)
+            .to_string(),
+        bring_up::Error::NotCoherent(cache_coherence::Verdict::CpuCannotSeeDeviceWrites)
+            .to_string(),
+        bring_up::Error::NotCoherent(cache_coherence::Verdict::ReceivedPayloadStale).to_string(),
+        bring_up::Error::NotCoherent(cache_coherence::Verdict::TransmittedPayloadStale).to_string(),
+        bring_up::Error::NotCoherent(cache_coherence::Verdict::BusError).to_string(),
+        bring_up::Error::NotCoherent(cache_coherence::Verdict::Inconclusive).to_string(),
+        network_interface_controller::Error::ResetTimeout.to_string(),
+        network_interface_controller::Error::RegionOutOfReach {
+            direct_memory_access_physical_address_bits: 40,
+        }
+        .to_string(),
+        network_interface_controller::Error::FlushTimeout.to_string(),
+        timeout.to_string(),
+        TransmitError::BadLength.to_string(),
+        TransmitError::Full.to_string(),
+        TransmitError::NotStarted.to_string(),
+        StartError::RingsElsewhere.to_string(),
+        StartError::DidNotStop.to_string(),
+    ];
+    for message in &messages {
+        assert!(!message.is_empty());
+        assert!(!message.ends_with('.'), "{message}");
+        assert!(message.starts_with(|c: char| c.is_lowercase()), "{message}");
+    }
+    for (index, message) in messages.iter().enumerate() {
+        assert!(!messages[index + 1..].contains(message), "{message}");
+    }
+    assert!(messages[0].contains("0xffffffff"));
+    assert!(messages[3].contains("0x4f51e91b"));
+    assert!(messages[13].contains("40-bit"));
+    assert!(messages[15].contains("register 17") && messages[15].contains("bus address 3"));
+}
+
+/// The bring-up's error hands its wrapped error to `source` and leaves it out of its own message;
+/// the errors that wrap nothing have no source.
+#[test]
+fn the_bring_up_error_returns_what_it_wraps_from_source() {
+    use core::error::Error as _;
+    use std::string::ToString;
+    let timeout = management_data_io::Error::Timeout {
+        physical_layer_device_bus_address: 3,
+        register: 17,
+    };
+    let wrapped = bring_up::Error::ManagementDataIo(timeout);
+    assert_eq!(
+        wrapped.source().map(|source| source.to_string()),
+        Some(timeout.to_string())
+    );
+    assert!(!wrapped.to_string().contains("register 17"));
+    let controller = network_interface_controller::Error::FlushTimeout;
+    assert_eq!(
+        bring_up::Error::Controller(controller)
+            .source()
+            .map(|source| source.to_string()),
+        Some(controller.to_string())
+    );
+    assert!(bring_up::Error::NoStationAddress.source().is_none());
+    assert!(
+        bring_up::Error::NotCoherent(cache_coherence::Verdict::BusError)
+            .source()
+            .is_none()
+    );
+}

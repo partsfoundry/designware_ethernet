@@ -149,6 +149,43 @@ pub enum Error {
     NotCoherent(Verdict),
 }
 
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Silent { version } => write!(
+                f,
+                "the controller's version register read {version:#010x}, so its clocks or resets are not up"
+            ),
+            Error::NoStationAddress => f.write_str(
+                "no station address in the tree or in the controller's address registers",
+            ),
+            Error::ManagementDataIo(_) => {
+                f.write_str("an MDIO command to the physical layer device did not complete")
+            }
+            Error::UnknownPhysicalLayerDevice { id } => write!(
+                f,
+                "the physical layer device's identifier {id:#010x} is not the YT8531's"
+            ),
+            Error::Controller(_) => f.write_str("a controller sequence refused"),
+            Error::NotCoherent(verdict) => write!(
+                f,
+                "the coherence probe refused device DMA: {}",
+                cache_coherence::verdict_text(*verdict)
+            ),
+        }
+    }
+}
+
+impl core::error::Error for Error {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Error::ManagementDataIo(error) => Some(error),
+            Error::Controller(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
 /// (`AddressSource`, after the IEEE 802.3 standard's station address) Where the station address
 /// came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
