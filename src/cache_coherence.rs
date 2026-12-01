@@ -231,7 +231,7 @@ pub fn classify(observation: &Observation) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::{Link, Speed};
+    use crate::link::{Link, LinkSpeed};
     use crate::network_interface_controller::{self as controller, Identity};
     use crate::simulator::{BUS_CONFIGURATION, Memory, NetworkInterfaceController};
     use crate::{
@@ -252,7 +252,7 @@ mod tests {
     const STATION_MAC_ADDRESS: StationMacAddress =
         StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
     const GIGABIT: Link = Link {
-        speed: Speed::Thousand,
+        speed: LinkSpeed::OneGigabitPerSecond,
         full_duplex: true,
     };
 

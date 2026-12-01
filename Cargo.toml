@@ -20,8 +20,13 @@ publish = false     # held until the maintainers decide the first release
 # controller and PHY bring-up sequences behind small traits, and the DMA-coherence probe's verdict. It
 # knows no system-on-chip. Host-tested against a simulated controller; nothing here dereferences a pointer.
 
-# No dependencies: the device-tree walk and the process layout around this driver are the
-# caller's.
+# One dependency, `memory_address_kinds`, for the address a device sees the DMA region at. The
+# device-tree walk and the process layout around this driver are the caller's.
+
+[dependencies]
+# The type of the address the device sees: a `VirtualDeviceAddress`, so a processor address or a
+# physical one cannot stand in for it.
+memory_address_kinds = { version = "0.1.0", git = "https://github.com/partsfoundry/memory_address_kinds", rev = "15bc377ed2e6abf1d6ecefaaddfb3003a3a23f90" }
 
 [lints.rust]
 # `cfg(kani)` is set by the Kani model checker, which proves this crate's harnesses.

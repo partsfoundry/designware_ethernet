@@ -5,6 +5,17 @@ sentence beside it.
 
 ## Unreleased
 
+- Breaking: names match `e1000e`'s, ruled by the architect. `DataPlane::channel` is
+  `DataPlane::registers`. `DirectMemoryAccessRegion::bus_address` is
+  `direct_memory_access_bus_address` and returns `memory_address_kinds::VirtualDeviceAddress`
+  rather than a bare `u64` (the crate's first dependency, pinned at a landed commit). `link::Speed`
+  is `link::LinkSpeed`, and its variants `Ten`, `Hundred` and `Thousand` are
+  `TenMegabitsPerSecond`, `HundredMegabitsPerSecond` and `OneGigabitPerSecond`.
+- Breaking: `DataPlane::stop` returns `StopError`, holding the registers, when a channel does not
+  stop; before, it returned the data plane. The region is leaked with `core::mem::forget` then,
+  never released under a device that may still write it, as a drop already did. `StopError`
+  implements `Display` and `core::error::Error` for any registers type, and `into_inner` gives
+  them back. The data plane's documentation has a "Dropping and leaking" section.
 - Breaking: `DirectMemoryAccessRegion` is an `unsafe trait` whose implementer reports the bus
   address the device sees the region at (`bus_address`). Its `# Safety` section lists what the
   implementer promises: the memory is valid for the region's length, reached by no one else but

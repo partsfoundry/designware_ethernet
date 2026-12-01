@@ -35,6 +35,7 @@ address and the registers only remember what the driver wrote, so nothing answer
 
 ```rust
 use std::collections::BTreeMap;
+use memory_address_kinds::VirtualDeviceAddress;
 use designware_ethernet::network_interface_controller::{self as controller, BusConfiguration, Identity};
 use designware_ethernet::{
     DataPlane, DirectMemoryAccessRegion, Hardware, StationMacAddress, Tails, layout,
@@ -44,8 +45,8 @@ struct Memory(Vec<u8>);
 // SAFETY: no device is at bus address 0x4000_0000 here, since the registers below are plain
 // memory: nothing but these methods reads or writes the vector, which lives as long as the value.
 unsafe impl DirectMemoryAccessRegion for Memory {
-    fn bus_address(&self) -> u64 {
-        0x4000_0000
+    fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress {
+        VirtualDeviceAddress::new(0x4000_0000)
     }
     fn read_u64(&self, offset: u64) -> u64 {
         let mut bytes = [0; 8];

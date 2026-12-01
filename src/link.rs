@@ -7,22 +7,22 @@
 /// A link speed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Speed {
+pub enum LinkSpeed {
     /// 10 Mbit/s.
-    Ten,
+    TenMegabitsPerSecond,
     /// 100 Mbit/s.
-    Hundred,
+    HundredMegabitsPerSecond,
     /// 1000 Mbit/s.
-    Thousand,
+    OneGigabitPerSecond,
 }
 
-impl Speed {
+impl LinkSpeed {
     /// Megabits per second.
     pub const fn megabits_per_second(self) -> u32 {
         match self {
-            Speed::Ten => 10,
-            Speed::Hundred => 100,
-            Speed::Thousand => 1000,
+            LinkSpeed::TenMegabitsPerSecond => 10,
+            LinkSpeed::HundredMegabitsPerSecond => 100,
+            LinkSpeed::OneGigabitPerSecond => 1000,
         }
     }
 }
@@ -32,14 +32,14 @@ impl Speed {
 #[non_exhaustive]
 pub struct Link {
     /// The speed negotiated.
-    pub speed: Speed,
+    pub speed: LinkSpeed,
     /// Full duplex when true.
     pub full_duplex: bool,
 }
 
 impl Link {
     /// A link at `speed`, full duplex when `full_duplex` is true.
-    pub const fn new(speed: Speed, full_duplex: bool) -> Link {
+    pub const fn new(speed: LinkSpeed, full_duplex: bool) -> Link {
         Link { speed, full_duplex }
     }
 }

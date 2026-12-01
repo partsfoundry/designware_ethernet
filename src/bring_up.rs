@@ -15,7 +15,7 @@
 
 use crate::cache_coherence::{self, Observation, Verdict};
 use crate::data_plane::{Rings, stop_channels};
-use crate::link::{Link, Speed};
+use crate::link::{Link, LinkSpeed};
 use crate::motorcomm_physical_layer_device::{self, Settings, SettingsSource};
 use crate::network_interface_controller::{
     self as controller, BusConfiguration, Identity, StationMacAddress,
@@ -97,7 +97,7 @@ pub struct Inputs {
 impl Inputs {
     /// The inputs every port needs: the bus configuration, and the physical layer device's MDIO
     /// address and board settings. The region's bus address is the region's own
-    /// ([`DirectMemoryAccessRegion::bus_address`]). The station address starts as
+    /// ([`DirectMemoryAccessRegion::direct_memory_access_bus_address`]). The station address starts as
     /// `None`, so the bring-up takes the one the controller's registers hold.
     pub const fn new(
         bus_configuration: BusConfiguration,
@@ -288,7 +288,7 @@ pub fn bring_up_with_motorcomm_yt8531(
     }
 
     zero(port);
-    let region = port.with_region(|r, _| r.bus_address());
+    let region = port.with_region(|r, _| r.direct_memory_access_bus_address().get());
     controller::configure_at(port, &id, &inputs.bus_configuration, region, station)
         .map_err(Error::Controller)?;
 
@@ -399,11 +399,11 @@ fn probe(
     account: &mut Account,
 ) -> Result<Verdict, Error> {
     zero(port);
-    let region = port.with_region(|r, _| r.bus_address());
+    let region = port.with_region(|r, _| r.direct_memory_access_bus_address().get());
     controller::configure_at(port, id, &inputs.bus_configuration, region, station)
         .map_err(Error::Controller)?;
     let loopback = Link {
-        speed: Speed::Thousand,
+        speed: LinkSpeed::OneGigabitPerSecond,
         full_duplex: true,
     };
     controller::start(port, loopback, true);
@@ -449,7 +449,7 @@ mod tests {
     const STATION: StationMacAddress =
         StationMacAddress::new([0x6c, 0xcf, 0x39, 0x00, 0x47, 0x2c]).unwrap();
     const GIGABIT: Link = Link {
-        speed: Speed::Thousand,
+        speed: LinkSpeed::OneGigabitPerSecond,
         full_duplex: true,
     };
 

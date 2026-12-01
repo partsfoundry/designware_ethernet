@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::vec;
 use std::vec::Vec;
 
-use crate::link::{Link, Speed};
+use crate::link::{Link, LinkSpeed};
 use crate::management_data_io::{self, ManagementDataIo};
 use crate::motorcomm_physical_layer_device::{PadDriveStrength, Settings, SettingsSource};
 use crate::network_interface_controller::{self as controller, BusConfiguration, Identity};
@@ -25,6 +25,7 @@ use crate::{
     TRANSMIT_DESCRIPTOR_WORD_2_INTERRUPT_ON_COMPLETION, TRANSMIT_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE,
     Tails, layout, motorcomm_physical_layer_device, registers,
 };
+use memory_address_kinds::VirtualDeviceAddress;
 
 const LINE: u64 = 64;
 
@@ -169,8 +170,8 @@ pub(crate) struct Cpu(Rc<Memory>);
 // the accesses, since every one goes through a `RefCell`.
 #[allow(unsafe_code)]
 unsafe impl DirectMemoryAccessRegion for Cpu {
-    fn bus_address(&self) -> u64 {
-        self.0.base
+    fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress {
+        VirtualDeviceAddress::new(self.0.base)
     }
     fn read_u64(&self, offset: u64) -> u64 {
         let mut b = [0; 8];
@@ -429,15 +430,15 @@ impl ManagementDataIo for PhysicalLayerDevice {
             }
             management_data_io::AUTONEGOTIATION_LINK_PARTNER_ABILITIES_REGISTER => {
                 self.link.map_or(0, |l| match l.speed {
-                    Speed::Thousand => 0,
-                    Speed::Hundred if l.full_duplex => {
+                    LinkSpeed::OneGigabitPerSecond => 0,
+                    LinkSpeed::HundredMegabitsPerSecond if l.full_duplex => {
                         management_data_io::AUTONEGOTIATION_LINK_PARTNER_100BASE_TWISTED_PAIR_FULL_DUPLEX
                     }
-                    Speed::Hundred => management_data_io::AUTONEGOTIATION_LINK_PARTNER_100BASE_TWISTED_PAIR,
-                    Speed::Ten if l.full_duplex => {
+                    LinkSpeed::HundredMegabitsPerSecond => management_data_io::AUTONEGOTIATION_LINK_PARTNER_100BASE_TWISTED_PAIR,
+                    LinkSpeed::TenMegabitsPerSecond if l.full_duplex => {
                         management_data_io::AUTONEGOTIATION_LINK_PARTNER_10BASE_T_FULL_DUPLEX
                     }
-                    Speed::Ten => management_data_io::AUTONEGOTIATION_LINK_PARTNER_10BASE_T,
+                    LinkSpeed::TenMegabitsPerSecond => management_data_io::AUTONEGOTIATION_LINK_PARTNER_10BASE_T,
                 })
             }
             management_data_io::CONTROL_1000BASE_T_REGISTER => {
@@ -446,11 +447,11 @@ impl ManagementDataIo for PhysicalLayerDevice {
             }
             management_data_io::STATUS_1000BASE_T_REGISTER => match self.link {
                 Some(Link {
-                    speed: Speed::Thousand,
+                    speed: LinkSpeed::OneGigabitPerSecond,
                     full_duplex: true,
                 }) => management_data_io::STATUS_1000BASE_T_LINK_PARTNER_FULL_DUPLEX_CAPABLE,
                 Some(Link {
-                    speed: Speed::Thousand,
+                    speed: LinkSpeed::OneGigabitPerSecond,
                     full_duplex: false,
                 }) => management_data_io::STATUS_1000BASE_T_LINK_PARTNER_HALF_DUPLEX_CAPABLE,
                 _ => 0,
@@ -661,7 +662,7 @@ impl NetworkInterfaceController {
         controller::start(
             self,
             Link {
-                speed: Speed::Thousand,
+                speed: LinkSpeed::OneGigabitPerSecond,
                 full_duplex: true,
             },
             false,

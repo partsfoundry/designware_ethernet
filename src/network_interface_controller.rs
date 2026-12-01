@@ -7,7 +7,7 @@
 //! by [`crate::layout`]). Every sequence runs against [`Hardware`], so the host tests run them
 //! against `simulator`'s controller.
 
-use crate::link::{Link, Speed};
+use crate::link::{Link, LinkSpeed};
 use crate::management_data_io::ClockRange;
 use crate::{
     BUFFER_BYTES, DirectMemoryAccessRegion, Hardware, RECEIVE_ENTRIES, TRANSMIT_ENTRIES, layout,
@@ -451,19 +451,19 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
 ///
 /// ```
 /// use designware_ethernet::{network_interface_controller::*, DirectMemoryAccessRegion, Hardware, StationMacAddress};
-/// struct Region(u64); struct Zeroes;
+/// use memory_address_kinds::VirtualDeviceAddress; struct Region(u64); struct Zeroes;
 /// // SAFETY: no device ever reaches this memory, and the methods touch none.
 /// unsafe impl DirectMemoryAccessRegion for Region {
-///     fn bus_address(&self) -> u64 { self.0 }
+///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(self.0) }
 ///     fn read_u64(&self, _: u64) -> u64 { 0 }
 ///     fn write_u64(&mut self, _: u64, _: u64) {}
 ///     fn read_bytes(&self, _: u64, out: &mut [u8]) { out.fill(0) }
 ///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
 /// }
 /// impl Hardware for Zeroes {
-///     fn read(&mut self, _offset: u32) -> u32 { 0 }
-///     fn write(&mut self, _offset: u32, _value: u32) {}
-///     fn delay_microseconds(&mut self, _microseconds: u64) {}
+///     fn read(&mut self, _: u32) -> u32 { 0 }
+///     fn write(&mut self, _: u32, _: u32) {}
+///     fn delay_microseconds(&mut self, _: u64) {}
 /// }
 /// let (mut hardware, bus) = (Zeroes, BusConfiguration::new(16, 16));
 /// let (id, station) = (Identity::read(&mut hardware), StationMacAddress::new([2, 0, 0, 0, 0, 1]).unwrap());
@@ -478,7 +478,13 @@ pub fn configure(
     region: &impl DirectMemoryAccessRegion,
     station_mac_address: StationMacAddress,
 ) -> Result<(), Error> {
-    configure_at(hardware, id, bus, region.bus_address(), station_mac_address)
+    configure_at(
+        hardware,
+        id,
+        bus,
+        region.direct_memory_access_bus_address().get(),
+        station_mac_address,
+    )
 }
 
 /// [`configure`] with the region given by its bus address, for the bring-up, which cannot hold
@@ -617,12 +623,12 @@ pub const fn mac_configuration(current: u32, link: Link, loopback: bool) -> u32 
             | registers::MAC_CONFIGURATION_FULL_DUPLEX
             | registers::MAC_CONFIGURATION_LOOPBACK_MODE);
     configuration |= match link.speed {
-        Speed::Thousand => 0,
-        Speed::Hundred => {
+        LinkSpeed::OneGigabitPerSecond => 0,
+        LinkSpeed::HundredMegabitsPerSecond => {
             registers::MAC_CONFIGURATION_PORT_SELECT
                 | registers::MAC_CONFIGURATION_FAST_ETHERNET_SPEED
         }
-        Speed::Ten => registers::MAC_CONFIGURATION_PORT_SELECT,
+        LinkSpeed::TenMegabitsPerSecond => registers::MAC_CONFIGURATION_PORT_SELECT,
     };
     if link.full_duplex {
         configuration |= registers::MAC_CONFIGURATION_FULL_DUPLEX;
@@ -952,7 +958,7 @@ mod tests {
     #[test]
     fn the_mac_word_selects_speed_and_duplex_and_never_jumbo() {
         let gigabit = Link {
-            speed: Speed::Thousand,
+            speed: LinkSpeed::OneGigabitPerSecond,
             full_duplex: true,
         };
         let c = mac_configuration(
@@ -979,7 +985,7 @@ mod tests {
         let c = mac_configuration(
             0,
             Link {
-                speed: Speed::Hundred,
+                speed: LinkSpeed::HundredMegabitsPerSecond,
                 full_duplex: false,
             },
             true,
@@ -1010,7 +1016,7 @@ mod tests {
         start(
             &mut network_interface_controller,
             Link {
-                speed: Speed::Thousand,
+                speed: LinkSpeed::OneGigabitPerSecond,
                 full_duplex: true,
             },
             false,
@@ -1305,11 +1311,11 @@ mod tests {
     #[test]
     fn the_mac_word_from_zero_and_from_all_ones() {
         let gigabit = Link {
-            speed: Speed::Thousand,
+            speed: LinkSpeed::OneGigabitPerSecond,
             full_duplex: true,
         };
         let ten_half = Link {
-            speed: Speed::Ten,
+            speed: LinkSpeed::TenMegabitsPerSecond,
             full_duplex: false,
         };
         assert_eq!(mac_configuration(0, gigabit, false), 0x0006_2203);
@@ -1319,7 +1325,7 @@ mod tests {
             mac_configuration(
                 u32::MAX,
                 Link {
-                    speed: Speed::Hundred,
+                    speed: LinkSpeed::HundredMegabitsPerSecond,
                     full_duplex: false
                 },
                 false
@@ -1334,7 +1340,7 @@ mod tests {
     #[test]
     fn start_and_stop_change_only_their_own_bits() {
         let gigabit = Link {
-            speed: Speed::Thousand,
+            speed: LinkSpeed::OneGigabitPerSecond,
             full_duplex: true,
         };
         for (fill, set, cleared) in [(0, 1, 0), (u32::MAX, u32::MAX, 0xffff_fffe)] {

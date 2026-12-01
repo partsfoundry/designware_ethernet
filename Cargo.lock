@@ -5,3 +5,11 @@ version = 4
 [[package]]
 name = "designware_ethernet"
 version = "0.1.0-pre.2"
+dependencies = [
+ "memory_address_kinds",
+]
+
+[[package]]
+name = "memory_address_kinds"
+version = "0.1.0"
+source = "git+https://github.com/partsfoundry/memory_address_kinds?rev=15bc377ed2e6abf1d6ecefaaddfb3003a3a23f90#15bc377ed2e6abf1d6ecefaaddfb3003a3a23f90"
