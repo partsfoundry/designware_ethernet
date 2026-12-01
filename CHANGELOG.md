@@ -6,7 +6,7 @@ sentence beside it.
 ## Unreleased
 
 - Breaking: the crate takes the name `designware_ethernet_quality_of_service`, because it drives the
-  Synopsys DesignWare Ethernet QoS controller (4.x and 5.x) only, and not the gigabit media access controller (GMAC) or the 10-gigabit one (XGMAC). The
+  Synopsys DesignWare Ethernet QoS controller (4.x and 5.x) only, and not the gigabit media access controller (GMAC) or the 10-gigabit media access controller (XGMAC). The
   repository moves to `partsfoundry/designware_ethernet_quality_of_service`. No release carried
   the old name to a registry.
 - Breaking: names match `e1000e`'s, ruled by the architect. `DataPlane::channel` is
