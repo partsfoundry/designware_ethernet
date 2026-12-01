@@ -6,6 +6,7 @@ use std::vec::Vec;
 
 use super::*;
 use crate::simulator::{Memory, NetworkInterfaceController};
+use memory_address_kinds::VirtualDeviceAddress;
 
 const PHYSICAL_ADDRESS: u64 = 0x4800_0000;
 
@@ -157,8 +158,8 @@ impl ErrorFrameStorm {
 // these methods, so nothing else touches the memory, which lives as long as the value.
 #[allow(unsafe_code)]
 unsafe impl DirectMemoryAccessRegion for ErrorFrameStorm {
-    fn bus_address(&self) -> u64 {
-        PHYSICAL_ADDRESS
+    fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress {
+        VirtualDeviceAddress::new(PHYSICAL_ADDRESS)
     }
 
     fn read_u64(&self, offset: u64) -> u64 {
@@ -566,15 +567,18 @@ fn receive_verdict_strips_the_crc_waits_for_the_device_and_drops_a_length_it_cou
 /// was made with.
 #[test]
 fn a_link_holds_its_speed_and_duplex_and_each_speed_answers_its_rate() {
-    use crate::link::{Link, Speed};
-    assert_eq!(Speed::Ten.megabits_per_second(), 10);
-    assert_eq!(Speed::Hundred.megabits_per_second(), 100);
-    assert_eq!(Speed::Thousand.megabits_per_second(), 1000);
-    let half = Link::new(Speed::Hundred, false);
-    assert_eq!(half.speed, Speed::Hundred);
+    use crate::link::{Link, LinkSpeed};
+    assert_eq!(LinkSpeed::TenMegabitsPerSecond.megabits_per_second(), 10);
+    assert_eq!(
+        LinkSpeed::HundredMegabitsPerSecond.megabits_per_second(),
+        100
+    );
+    assert_eq!(LinkSpeed::OneGigabitPerSecond.megabits_per_second(), 1000);
+    let half = Link::new(LinkSpeed::HundredMegabitsPerSecond, false);
+    assert_eq!(half.speed, LinkSpeed::HundredMegabitsPerSecond);
     assert!(!half.full_duplex);
-    let full = Link::new(Speed::Thousand, true);
-    assert_eq!(full.speed, Speed::Thousand);
+    let full = Link::new(LinkSpeed::OneGigabitPerSecond, true);
+    assert_eq!(full.speed, LinkSpeed::OneGigabitPerSecond);
     assert!(full.full_duplex);
     assert_ne!(half, full);
 }
@@ -651,7 +655,10 @@ fn stop_returns_the_region_and_channel_with_the_device_stopped() {
         (false, false)
     );
     assert!(rings_are_empty(&network_interface_controller));
-    assert_eq!(region.bus_address(), PHYSICAL_ADDRESS);
+    assert_eq!(
+        region.direct_memory_access_bus_address(),
+        VirtualDeviceAddress::new(PHYSICAL_ADDRESS)
+    );
     // The parts start again as a new data plane.
     network_interface_controller.program_rings_and_start();
     let mut data_plane = DataPlane::new(region, channel);
@@ -661,22 +668,39 @@ fn stop_returns_the_region_and_channel_with_the_device_stopped() {
     assert_eq!(network_interface_controller.wire_out(), vec![frame(60, 2)]);
 }
 
-/// A `stop` that cannot stop the device keeps the parts and gives the data plane back, which no
-/// longer runs.
+/// A `stop` that cannot stop the device gives the registers back in a `StopError` and leaks the
+/// region, which the device may still write: its handle is never released.
 #[test]
-fn a_stop_that_times_out_gives_the_data_plane_back_still_owning_the_parts() {
+fn a_stop_that_times_out_gives_the_registers_back_and_leaks_the_region() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
     let data_plane = started(&mut network_interface_controller);
     network_interface_controller.ignore_stops();
-    let mut data_plane = data_plane.stop().err().unwrap();
+    let stop_error = data_plane.stop().err().unwrap();
+    assert_eq!(network_interface_controller.region_handles(), 2);
     assert_eq!(
-        data_plane.transmit(&frame(60, 3)),
-        Err(TransmitError::NotStarted)
+        std::format!("{stop_error}"),
+        "a DMA channel was still running when the stop limit ran out"
     );
+    assert_eq!(std::format!("{stop_error:?}"), "StopError { .. }");
+    let _: &dyn core::error::Error = &stop_error;
+    let mut registers = stop_error.into_inner();
     assert_eq!(network_interface_controller.region_handles(), 2);
-    drop(data_plane);
-    assert_eq!(network_interface_controller.region_handles(), 2);
+    // The registers are the data plane's, with both start bits cleared by the stop.
+    assert_eq!(
+        registers.read(registers::CHANNEL_RECEIVE_CONTROL_REGISTER)
+            & registers::CHANNEL_RECEIVE_CONTROL_START_RECEIVE,
+        0
+    );
+}
+
+/// `StopError` is an error for a register type that is neither `Debug` nor `Clone`.
+#[test]
+fn a_stop_error_is_an_error_for_any_registers() {
+    struct Bare;
+    let error = StopError { registers: Bare };
+    let _: &dyn core::error::Error = &error;
+    let _ = std::format!("{error} {error:?}");
 }
 
 /// Registers that name another region refuse the start and leave the device alone: the data

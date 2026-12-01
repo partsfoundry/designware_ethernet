@@ -95,7 +95,9 @@ mod data_plane;
 mod descriptor;
 mod hardware;
 
-pub use data_plane::{DataPlane, DirectMemoryAccessRegion, StartError, Tails, TransmitError};
+pub use data_plane::{
+    DataPlane, DirectMemoryAccessRegion, StartError, StopError, Tails, TransmitError,
+};
 use descriptor::*;
 pub use descriptor::{
     BUFFER_BYTES, DESCRIPTOR_BYTES, MAXIMUM_FRAME_BYTES, RECEIVE_ENTRIES, TRANSMIT_ENTRIES,

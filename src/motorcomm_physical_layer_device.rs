@@ -21,7 +21,7 @@
 //! states neither supplies its own, marked [`SettingsSource::Fallback`], and [`Settings::source`]
 //! says which happened.
 
-use crate::link::{Link, Speed};
+use crate::link::{Link, LinkSpeed};
 use crate::management_data_io::{self, ManagementDataIo};
 
 /// **The `YT8531`'s physical layer device identifier** (`PHY_ID_YT8531`, `motorcomm.c`), `PHYSICAL_LAYER_DEVICE_ID_1_REGISTER << 16 | PHYSICAL_LAYER_DEVICE_ID_2_REGISTER`,
@@ -164,11 +164,11 @@ pub(crate) const fn link_from_registers(
     }
     if basic_mode_control & management_data_io::BASIC_MODE_CONTROL_AUTONEGOTIATION_ENABLE == 0 {
         let speed = if basic_mode_control & management_data_io::BASIC_MODE_CONTROL_SPEED_1000 != 0 {
-            Speed::Thousand
+            LinkSpeed::OneGigabitPerSecond
         } else if basic_mode_control & management_data_io::BASIC_MODE_CONTROL_SPEED_100 != 0 {
-            Speed::Hundred
+            LinkSpeed::HundredMegabitsPerSecond
         } else {
-            Speed::Ten
+            LinkSpeed::TenMegabitsPerSecond
         };
         return Some(Link {
             speed,
@@ -187,28 +187,28 @@ pub(crate) const fn link_from_registers(
             & management_data_io::STATUS_1000BASE_T_LINK_PARTNER_FULL_DUPLEX_CAPABLE
             != 0
     {
-        (Speed::Thousand, true)
+        (LinkSpeed::OneGigabitPerSecond, true)
     } else if control_1000base_t & management_data_io::CONTROL_1000BASE_T_ADVERTISE_HALF_DUPLEX != 0
         && status_1000base_t
             & management_data_io::STATUS_1000BASE_T_LINK_PARTNER_HALF_DUPLEX_CAPABLE
             != 0
     {
-        (Speed::Thousand, false)
+        (LinkSpeed::OneGigabitPerSecond, false)
     } else if common
         & management_data_io::AUTONEGOTIATION_LINK_PARTNER_100BASE_TWISTED_PAIR_FULL_DUPLEX
         != 0
     {
-        (Speed::Hundred, true)
+        (LinkSpeed::HundredMegabitsPerSecond, true)
     } else if common
         & (management_data_io::AUTONEGOTIATION_LINK_PARTNER_100BASE_T4
             | management_data_io::AUTONEGOTIATION_LINK_PARTNER_100BASE_TWISTED_PAIR)
         != 0
     {
-        (Speed::Hundred, false)
+        (LinkSpeed::HundredMegabitsPerSecond, false)
     } else if common & management_data_io::AUTONEGOTIATION_LINK_PARTNER_10BASE_T_FULL_DUPLEX != 0 {
-        (Speed::Ten, true)
+        (LinkSpeed::TenMegabitsPerSecond, true)
     } else if common & management_data_io::AUTONEGOTIATION_LINK_PARTNER_10BASE_T != 0 {
-        (Speed::Ten, false)
+        (LinkSpeed::TenMegabitsPerSecond, false)
     } else {
         return None;
     };
@@ -719,12 +719,12 @@ pub fn apply_speed(
     bus: &mut impl ManagementDataIo,
     physical_layer_device_bus_address: u8,
     settings: &Settings,
-    speed: Speed,
+    speed: LinkSpeed,
 ) -> Result<u16, management_data_io::Error> {
     let inverted = match speed {
-        Speed::Ten => settings.transmit_clock_inverted[0],
-        Speed::Hundred => settings.transmit_clock_inverted[1],
-        Speed::Thousand => settings.transmit_clock_inverted[2],
+        LinkSpeed::TenMegabitsPerSecond => settings.transmit_clock_inverted[0],
+        LinkSpeed::HundredMegabitsPerSecond => settings.transmit_clock_inverted[1],
+        LinkSpeed::OneGigabitPerSecond => settings.transmit_clock_inverted[2],
     };
     let set = if inverted { TRANSMIT_CLOCK_SELECT } else { 0 };
     with_extended_port_restored(bus, physical_layer_device_bus_address, |bus| {
@@ -918,7 +918,7 @@ mod tests {
                 &mut bus,
                 0,
                 &PHYSICAL_LAYER_DEVICE_SETTINGS,
-                Speed::Thousand
+                LinkSpeed::OneGigabitPerSecond
             )
             .is_err()
         );
@@ -952,11 +952,11 @@ mod tests {
         };
         assert_eq!(
             decode(up, 0, STATUS_1000BASE_T_LINK_PARTNER_FULL_DUPLEX_CAPABLE),
-            l(Speed::Thousand, true)
+            l(LinkSpeed::OneGigabitPerSecond, true)
         );
         assert_eq!(
             decode(up, 0, STATUS_1000BASE_T_LINK_PARTNER_HALF_DUPLEX_CAPABLE),
-            l(Speed::Thousand, false)
+            l(LinkSpeed::OneGigabitPerSecond, false)
         );
         assert_eq!(
             decode(
@@ -964,11 +964,11 @@ mod tests {
                 AUTONEGOTIATION_LINK_PARTNER_100BASE_TWISTED_PAIR_FULL_DUPLEX,
                 0
             ),
-            l(Speed::Hundred, true)
+            l(LinkSpeed::HundredMegabitsPerSecond, true)
         );
         assert_eq!(
             decode(up, AUTONEGOTIATION_LINK_PARTNER_100BASE_TWISTED_PAIR, 0),
-            l(Speed::Hundred, false)
+            l(LinkSpeed::HundredMegabitsPerSecond, false)
         );
         assert_eq!(
             decode(up, AUTONEGOTIATION_LINK_PARTNER_100BASE_T4, 0),
@@ -977,11 +977,11 @@ mod tests {
         );
         assert_eq!(
             decode(up, AUTONEGOTIATION_LINK_PARTNER_10BASE_T_FULL_DUPLEX, 0),
-            l(Speed::Ten, true)
+            l(LinkSpeed::TenMegabitsPerSecond, true)
         );
         assert_eq!(
             decode(up, AUTONEGOTIATION_LINK_PARTNER_10BASE_T, 0),
-            l(Speed::Ten, false)
+            l(LinkSpeed::TenMegabitsPerSecond, false)
         );
         assert_eq!(decode(up, 0, 0), None, "nothing in common");
         // Gigabit needs both ends: a partner that does not advertise it falls back.
@@ -994,7 +994,7 @@ mod tests {
                 0,
                 STATUS_1000BASE_T_LINK_PARTNER_FULL_DUPLEX_CAPABLE
             ),
-            l(Speed::Hundred, true)
+            l(LinkSpeed::HundredMegabitsPerSecond, true)
         );
         // Half duplex gigabit needs our half-duplex advertisement too, not only the partner's.
         assert_eq!(
@@ -1006,7 +1006,7 @@ mod tests {
                 CONTROL_1000BASE_T_ADVERTISE_FULL_DUPLEX,
                 STATUS_1000BASE_T_LINK_PARTNER_HALF_DUPLEX_CAPABLE
             ),
-            l(Speed::Hundred, true)
+            l(LinkSpeed::HundredMegabitsPerSecond, true)
         );
         assert_eq!(
             link_from_registers(
@@ -1017,7 +1017,7 @@ mod tests {
                 CONTROL_1000BASE_T_ADVERTISE_HALF_DUPLEX,
                 STATUS_1000BASE_T_LINK_PARTNER_FULL_DUPLEX_CAPABLE
             ),
-            l(Speed::Hundred, true)
+            l(LinkSpeed::HundredMegabitsPerSecond, true)
         );
         // A 100BASE-T4 partner reads as 100 Mbit/s half duplex when we advertise it.
         assert_eq!(
@@ -1029,7 +1029,7 @@ mod tests {
                 0,
                 0
             ),
-            l(Speed::Hundred, false)
+            l(LinkSpeed::HundredMegabitsPerSecond, false)
         );
     }
 
@@ -1076,10 +1076,13 @@ mod tests {
         let go = |basic_mode_control| link_from_registers(up, basic_mode_control, 0, 0, 0, 0);
         assert_eq!(
             go(BASIC_MODE_CONTROL_SPEED_1000 | BASIC_MODE_CONTROL_FULL_DUPLEX),
-            l(Speed::Thousand, true)
+            l(LinkSpeed::OneGigabitPerSecond, true)
         );
-        assert_eq!(go(BASIC_MODE_CONTROL_SPEED_100), l(Speed::Hundred, false));
-        assert_eq!(go(0), l(Speed::Ten, false));
+        assert_eq!(
+            go(BASIC_MODE_CONTROL_SPEED_100),
+            l(LinkSpeed::HundredMegabitsPerSecond, false)
+        );
+        assert_eq!(go(0), l(LinkSpeed::TenMegabitsPerSecond, false));
     }
 
     #[test]
@@ -1155,7 +1158,7 @@ mod tests {
         assert_eq!(read_link(&mut physical_layer_device, 0).unwrap(), None);
         assert!(!management_data_io::is_link_up(&mut physical_layer_device, 0).unwrap());
         let gigabit = Link {
-            speed: Speed::Thousand,
+            speed: LinkSpeed::OneGigabitPerSecond,
             full_duplex: true,
         };
         physical_layer_device.set_link(Some(gigabit));
@@ -1173,14 +1176,26 @@ mod tests {
             transmit_clock_inverted: [false, false, true],
             ..PHYSICAL_LAYER_DEVICE_SETTINGS
         };
-        apply_speed(&mut physical_layer_device, 0, &s, Speed::Thousand).unwrap();
+        apply_speed(
+            &mut physical_layer_device,
+            0,
+            &s,
+            LinkSpeed::OneGigabitPerSecond,
+        )
+        .unwrap();
         assert_ne!(
             physical_layer_device.extended(
                 EXTENDED_REDUCED_GIGABIT_MEDIA_INDEPENDENT_INTERFACE_CONFIGURATION_1_REGISTER
             ) & TRANSMIT_CLOCK_SELECT,
             0
         );
-        apply_speed(&mut physical_layer_device, 0, &s, Speed::Hundred).unwrap();
+        apply_speed(
+            &mut physical_layer_device,
+            0,
+            &s,
+            LinkSpeed::HundredMegabitsPerSecond,
+        )
+        .unwrap();
         assert_eq!(
             physical_layer_device.extended(
                 EXTENDED_REDUCED_GIGABIT_MEDIA_INDEPENDENT_INTERFACE_CONFIGURATION_1_REGISTER
@@ -1210,7 +1225,12 @@ mod tests {
     #[test]
     fn each_speed_is_its_megabits() {
         assert_eq!(
-            [Speed::Ten, Speed::Hundred, Speed::Thousand].map(Speed::megabits_per_second),
+            [
+                LinkSpeed::TenMegabitsPerSecond,
+                LinkSpeed::HundredMegabitsPerSecond,
+                LinkSpeed::OneGigabitPerSecond
+            ]
+            .map(LinkSpeed::megabits_per_second),
             [10, 100, 1000]
         );
     }

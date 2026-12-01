@@ -2,6 +2,7 @@
 //! over them.
 
 use super::*;
+use memory_address_kinds::VirtualDeviceAddress;
 
 /// **The DMA region, as the data plane reads and writes it, and where the device sees it.** A
 /// network-stack half implements it over its mapping of the region, a kernel half over the same
@@ -9,7 +10,7 @@ use super::*;
 /// memory. `e1000e`'s `DirectMemoryAccessRegion`, with the same shape and the same contract.
 ///
 /// The trait is `unsafe` because the device reaches the memory behind the compiler's back, at the
-/// address [`DirectMemoryAccessRegion::bus_address`] reports: a wrong address, or memory released
+/// address [`DirectMemoryAccessRegion::direct_memory_access_bus_address`] reports: a wrong address, or memory released
 /// while the device still holds it, lets the device write memory Rust has given to something
 /// else. Its implementation is the one `unsafe` a caller writes; every call into the crate is safe.
 ///
@@ -26,8 +27,9 @@ use super::*;
 ///
 /// 1. **The reported bus address is where the device sees this memory.** For every offset below
 ///    [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`], the controller's DMA at bus address
-///    `bus_address() + offset` reaches the byte the methods reach at `offset`, and
-///    [`DirectMemoryAccessRegion::bus_address`] answers the same on every call.
+///    `direct_memory_access_bus_address() + offset` reaches the byte the methods reach at
+///    `offset`, and [`DirectMemoryAccessRegion::direct_memory_access_bus_address`] answers the
+///    same on every call.
 /// 2. **The memory is valid for the region's length**: that many bytes, readable and writable
 ///    through the methods, and contiguous as the device sees it.
 /// 3. **No one else accesses the memory except through this trait.** Nothing but these methods and
@@ -44,8 +46,11 @@ use super::*;
 #[allow(unsafe_code)]
 pub unsafe trait DirectMemoryAccessRegion {
     /// Where the device sees byte 0 of the region: the address descriptors name and the ring base
-    /// registers hold.
-    fn bus_address(&self) -> u64;
+    /// registers hold, as a [`VirtualDeviceAddress`] so no processor or physical address can stand
+    /// in for it.
+    #[doc(alias = "bus address")]
+    #[doc(alias = "dma_addr_t")]
+    fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress;
     /// Read the little-endian `u64` at `offset`, as one volatile 64-bit load.
     fn read_u64(&self, offset: u64) -> u64;
     /// Write `value` at `offset`, little-endian, as one volatile 64-bit store.
@@ -107,6 +112,35 @@ pub enum TransmitError {
     /// The data plane has not started: [`DataPlane::start`] has not yet succeeded.
     NotStarted,
 }
+
+/// The device's DMA did not stop: [`DataPlane::stop`] cleared both channels' start bits and a
+/// channel had not raised its process-stopped bit when the stop limit ran out. The region was
+/// leaked with `core::mem::forget` rather than released, since the device may still write it; the
+/// registers come back here, to report the device or to reset it.
+pub struct StopError<D> {
+    pub(crate) registers: D,
+}
+
+impl<D> StopError<D> {
+    /// The registers, to reset the device or report it.
+    pub fn into_inner(self) -> D {
+        self.registers
+    }
+}
+
+impl<D> core::fmt::Debug for StopError<D> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("StopError").finish_non_exhaustive()
+    }
+}
+
+impl<D> core::fmt::Display for StopError<D> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("a DMA channel was still running when the stop limit ran out")
+    }
+}
+
+impl<D> core::error::Error for StopError<D> {}
 
 /// Why [`DataPlane::start`] did not start the rings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,7 +244,7 @@ fn rings_are_at(hardware: &mut impl Hardware, bus_address: u64) -> bool {
 /// every descriptor" and "the device has none" are never the same tail address; each received frame
 /// reposts it and holds back the slot just consumed.
 ///
-/// # Dropping
+/// # Dropping and leaking
 ///
 /// Dropping a started data plane stops the device's DMA before it releases the region: it stops
 /// both channels and waits until the controller says they stopped, then points both rings at
@@ -267,8 +301,9 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
         &self.parts().0
     }
 
-    /// The channel, to read. There is no `&mut` access, for the reason [`DataPlane::region`] gives.
-    pub fn channel(&self) -> &C {
+    /// The registers, to read: channel 0's DMA register page. There is no `&mut` access, for the
+    /// reason [`DataPlane::region`] gives.
+    pub fn registers(&self) -> &C {
         &self.parts().1
     }
 
@@ -311,7 +346,7 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
     pub fn start(&mut self) -> Result<(), StartError> {
         self.running = false;
         let (region, channel) = self.parts.as_mut().expect("parts present");
-        let bus_address = region.bus_address();
+        let bus_address = region.direct_memory_access_bus_address().get();
         if !rings_are_at(channel, bus_address) {
             return Err(StartError::RingsElsewhere);
         }
@@ -390,23 +425,32 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
         self.rings.can_transmit(region)
     }
 
-    /// **Stop the device's DMA and hand the region and the channel back**, the drop's stop with an
-    /// answer ([`DataPlane`]'s section on dropping). A data plane that never started gives them
-    /// back at once.
+    /// **Stop the device's DMA and hand the region and the registers back**, the drop's stop with
+    /// an answer ([`DataPlane`]'s section on dropping and leaking). A data plane that never
+    /// started gives them back at once.
     ///
     /// # Errors
     ///
-    /// The data plane itself, still owning both, when a channel did not stop within the stop
-    /// limit: the device may still reach the region. Try again, or drop it, which leaks the region
-    /// if the channels still do not stop.
-    pub fn stop(mut self) -> Result<(R, C), DataPlane<R, C>> {
-        if self.quiesce() {
-            self.touched = false;
-            self.running = false;
-            Ok(self.parts.take().expect("parts present"))
+    /// [`StopError`], holding the registers, when a channel did not stop within the stop limit.
+    /// The region is leaked then, never returned: the device may still write it.
+    ///
+    /// # Dropping and leaking
+    ///
+    /// Dropping a data plane stops the device the same way and drops the region only if the
+    /// device stopped; if it did not, the region is leaked rather than released under a device
+    /// that may still write it. Leaking the data plane itself (`core::mem::forget`) leaks the
+    /// region with it, which is sound for the same reason: the memory is never handed back, so
+    /// nothing else can be given it while the device runs.
+    pub fn stop(mut self) -> Result<(R, C), StopError<C>> {
+        let stopped = self.quiesce();
+        self.touched = false;
+        self.running = false;
+        let (region, registers) = self.parts.take().expect("parts present");
+        if stopped {
+            Ok((region, registers))
         } else {
-            self.running = false;
-            Err(self)
+            core::mem::forget(region);
+            Err(StopError { registers })
         }
     }
 
@@ -423,7 +467,10 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
         if self.stopping != 0 {
             return false;
         }
-        network_interface_controller::program_descriptor_rings(channel, region.bus_address());
+        network_interface_controller::program_descriptor_rings(
+            channel,
+            region.direct_memory_access_bus_address().get(),
+        );
         true
     }
 }
@@ -479,7 +526,7 @@ impl Rings {
         region: &mut impl DirectMemoryAccessRegion,
         tails: &mut impl Tails,
     ) {
-        let bus_address = region.bus_address();
+        let bus_address = region.direct_memory_access_bus_address().get();
         self.receive_next = 0;
         self.transmit_next = 0;
         self.transmit_clean = 0;
@@ -537,7 +584,7 @@ impl Rings {
             // Repost the held-back slot behind this one, then hold this one back: its descriptor
             // is the device's write-back and not owned, so leaving it as it is keeps it out of the
             // device's reach until it is reposted in turn.
-            let bus_address = region.bus_address();
+            let bus_address = region.direct_memory_access_bus_address().get();
             let behind = (self.receive_next + RECEIVE_ENTRIES - 1) % RECEIVE_ENTRIES;
             let [words_0_and_1, words_2_and_3] =
                 receive_descriptor_words(bus_address + layout::receive_buffer(behind));
@@ -576,7 +623,7 @@ impl Rings {
         if next == self.transmit_clean {
             return Err(TransmitError::Full);
         }
-        let bus_address = region.bus_address();
+        let bus_address = region.direct_memory_access_bus_address().get();
         region.write_bytes(layout::transmit_buffer(self.transmit_next), frame);
         let descriptor = layout::transmit_descriptor(self.transmit_next);
         let [words_0_and_1, words_2_and_3] = transmit_descriptor_words(
