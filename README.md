@@ -6,7 +6,7 @@
 [![minimum Rust version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://github.com/partsfoundry/designware_ethernet_quality_of_service/blob/main/Cargo.toml)
 
 This crate drives the Synopsys `DesignWare` Ethernet `QoS` (quality of service) controller, versions 4.x and 5.x
-(the dwmac 4.x and 5.x descriptor format), and not the GMAC or XGMAC. It is the logic of a driver for that controller and its Motorcomm `YT8531` physical layer device. It holds the register map, the descriptor formats, the direct memory access (DMA)
+(the dwmac 4.x and 5.x descriptor format), and not the older gigabit media access controller (GMAC) or the 10-gigabit one (XGMAC). It is the logic of a driver for that controller and its Motorcomm `YT8531` physical layer device. It holds the register map, the descriptor formats, the direct memory access (DMA)
 region's layout, the receive and transmit rings, and the controller and physical layer device bring-up sequences. It
 also holds MDIO (management data input/output) and a probe that measures whether device DMA is
 coherent with the CPU's caches. It knows no system-on-chip: the register window, the bus
@@ -19,7 +19,7 @@ It dereferences no pointer and touches no hardware. You supply register access t
 `Hardware` trait, and the tail-pointer writes and barrier through `Tails`. The DMA region, and the
 bus address the device sees it at, come through the `unsafe` trait `DirectMemoryAccessRegion`. The
 tests run all of it against a simulated controller. It does not support
-the older 3.x GMAC (gigabit media access controller).
+the older 3.x GMAC.
 
 `bring_up::bring_up_with_motorcomm_yt8531` runs the whole bring-up for a board whose physical
 layer device is a Motorcomm `YT8531`; a board with another device drives the controller through
