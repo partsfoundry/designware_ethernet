@@ -1,4 +1,4 @@
-Falsifies `designware_ethernet::proofs::a_link_is_decoded_only_from_what_the_registers_say`.
+Falsifies `designware_ethernet_quality_of_service::proofs::a_link_is_decoded_only_from_what_the_registers_say`.
 
 The defect: the link decode forgets that an isolated PHY is electrically cut off from the MAC.
 A PHY with the isolate bit set and its link bit up then reads as a working link.

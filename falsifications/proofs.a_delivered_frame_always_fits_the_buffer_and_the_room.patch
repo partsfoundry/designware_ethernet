@@ -1,4 +1,4 @@
-Falsifies `designware_ethernet::proofs::a_delivered_frame_always_fits_the_buffer_and_the_room`.
+Falsifies `designware_ethernet_quality_of_service::proofs::a_delivered_frame_always_fits_the_buffer_and_the_room`.
 
 The defect: the receive verdict forgets the caller's room. Every length the device can state up to
 a full frame is then accepted, so a caller offering a 576-byte buffer is told to copy 1514.

@@ -1,4 +1,4 @@
-Falsifies `designware_ethernet::proofs::a_coherent_verdict_needs_every_account_to_agree`.
+Falsifies `designware_ethernet_quality_of_service::proofs::a_coherent_verdict_needs_every_account_to_agree`.
 
 The defect: `classify` no longer looks at the fatal bus error bit first, so a frame that matches the probe while the DMA reports a refused address is called coherent.
 

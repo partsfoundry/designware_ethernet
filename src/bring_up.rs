@@ -220,11 +220,11 @@ pub struct BroughtUp {
 /// supplies the rest, here the vendor tree's delay values and a station address:
 ///
 /// ```no_run
-/// use designware_ethernet::bring_up::{Account, Error, Inputs, Port};
-/// use designware_ethernet::management_data_io::ClockRange;
-/// use designware_ethernet::motorcomm_physical_layer_device::{PadDriveStrength, Settings, SettingsSource};
-/// use designware_ethernet::network_interface_controller::BusConfiguration;
-/// use designware_ethernet::{StationMacAddress, bring_up::bring_up_with_motorcomm_yt8531};
+/// use designware_ethernet_quality_of_service::bring_up::{Account, Error, Inputs, Port};
+/// use designware_ethernet_quality_of_service::management_data_io::ClockRange;
+/// use designware_ethernet_quality_of_service::motorcomm_physical_layer_device::{PadDriveStrength, Settings, SettingsSource};
+/// use designware_ethernet_quality_of_service::network_interface_controller::BusConfiguration;
+/// use designware_ethernet_quality_of_service::{StationMacAddress, bring_up::bring_up_with_motorcomm_yt8531};
 ///
 /// fn start_port(port: &mut impl Port) -> Result<(), Error> {
 ///     let mut bus = BusConfiguration::new(16, 16);
