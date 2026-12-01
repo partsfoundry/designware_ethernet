@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "designware_ethernet"
+name = "designware_ethernet_quality_of_service"
 version = "0.1.0-pre.2"
 dependencies = [
  "memory_address_kinds",

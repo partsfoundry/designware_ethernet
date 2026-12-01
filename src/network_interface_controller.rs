@@ -450,7 +450,7 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
 /// A stand-in controller reading every register as zero states a 32-bit DMA, short of 4 GiB:
 ///
 /// ```
-/// use designware_ethernet::{network_interface_controller::*, DirectMemoryAccessRegion, Hardware, StationMacAddress};
+/// use designware_ethernet_quality_of_service::{network_interface_controller::*, DirectMemoryAccessRegion, Hardware, StationMacAddress};
 /// use memory_address_kinds::VirtualDeviceAddress; struct Region(u64); struct Zeroes;
 /// // SAFETY: no device ever reaches this memory, and the methods touch none.
 /// unsafe impl DirectMemoryAccessRegion for Region {

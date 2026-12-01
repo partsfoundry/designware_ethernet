@@ -1,12 +1,12 @@
-# designware_ethernet
+# designware_ethernet_quality_of_service
 
-[![check](https://github.com/partsfoundry/designware_ethernet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/partsfoundry/designware_ethernet/actions/workflows/ci.yml?query=branch%3Amain)
-[![proofs](https://github.com/partsfoundry/designware_ethernet/actions/workflows/proofs.yml/badge.svg?branch=main)](https://github.com/partsfoundry/designware_ethernet/actions/workflows/proofs.yml?query=branch%3Amain)
-[![license](https://img.shields.io/badge/license-%28MIT%20OR%20Apache--2.0%29%20AND%20ISC%20AND%20BSD--2--Clause-blue.svg)](https://github.com/partsfoundry/designware_ethernet#license)
-[![minimum Rust version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://github.com/partsfoundry/designware_ethernet/blob/main/Cargo.toml)
+[![check](https://github.com/partsfoundry/designware_ethernet_quality_of_service/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/partsfoundry/designware_ethernet_quality_of_service/actions/workflows/ci.yml?query=branch%3Amain)
+[![proofs](https://github.com/partsfoundry/designware_ethernet_quality_of_service/actions/workflows/proofs.yml/badge.svg?branch=main)](https://github.com/partsfoundry/designware_ethernet_quality_of_service/actions/workflows/proofs.yml?query=branch%3Amain)
+[![license](https://img.shields.io/badge/license-%28MIT%20OR%20Apache--2.0%29%20AND%20ISC%20AND%20BSD--2--Clause-blue.svg)](https://github.com/partsfoundry/designware_ethernet_quality_of_service#license)
+[![minimum Rust version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://github.com/partsfoundry/designware_ethernet_quality_of_service/blob/main/Cargo.toml)
 
-The logic of a driver for the Synopsys `DesignWare` Ethernet `QoS` controller (dwmac 4.x and 5.x
-descriptor format) and its Motorcomm `YT8531` physical layer device. It holds the register map, the descriptor formats, the direct memory access (DMA)
+This crate drives the Synopsys `DesignWare` Ethernet `QoS` (quality of service) controller, versions 4.x and 5.x
+(the dwmac 4.x and 5.x descriptor format), and not the GMAC or XGMAC. It is the logic of a driver for that controller and its Motorcomm `YT8531` physical layer device. It holds the register map, the descriptor formats, the direct memory access (DMA)
 region's layout, the receive and transmit rings, and the controller and physical layer device bring-up sequences. It
 also holds MDIO (management data input/output) and a probe that measures whether device DMA is
 coherent with the CPU's caches. It knows no system-on-chip: the register window, the bus
@@ -36,8 +36,8 @@ address and the registers only remember what the driver wrote, so nothing answer
 ```rust
 use std::collections::BTreeMap;
 use memory_address_kinds::VirtualDeviceAddress;
-use designware_ethernet::network_interface_controller::{self as controller, BusConfiguration, Identity};
-use designware_ethernet::{
+use designware_ethernet_quality_of_service::network_interface_controller::{self as controller, BusConfiguration, Identity};
+use designware_ethernet_quality_of_service::{
     DataPlane, DirectMemoryAccessRegion, Hardware, StationMacAddress, Tails, layout,
 };
 
@@ -99,7 +99,7 @@ controller::configure(&mut channel, &id, &BusConfiguration::new(16, 16), &region
 let mut data_plane = DataPlane::new(region, channel);
 data_plane.start().unwrap(); // posts the receive buffers and starts both channels
 data_plane.transmit(&[0xff; 60]).unwrap();
-let mut frame_buffer = [0u8; designware_ethernet::MAXIMUM_FRAME_BYTES];
+let mut frame_buffer = [0u8; designware_ethernet_quality_of_service::MAXIMUM_FRAME_BYTES];
 assert_eq!(data_plane.receive(&mut frame_buffer), None);
 drop(data_plane); // stops both channels, then releases the region
 ```

@@ -1,4 +1,4 @@
-Falsifies `designware_ethernet::proofs::a_transmit_descriptor_keeps_its_length_inside_its_fields`.
+Falsifies `designware_ethernet_quality_of_service::proofs::a_transmit_descriptor_keeps_its_length_inside_its_fields`.
 
 The defect: the transmit descriptor no longer masks the frame length to its 15 bits, so a length with bit 15 set lands on the error summary flag of word 3.
 

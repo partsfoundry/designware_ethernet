@@ -5,6 +5,10 @@ sentence beside it.
 
 ## Unreleased
 
+- Breaking: the crate is renamed `designware_ethernet_quality_of_service`, because it drives the
+  Synopsys DesignWare Ethernet QoS controller (4.x and 5.x) only, and not the GMAC or XGMAC. The
+  repository is `partsfoundry/designware_ethernet_quality_of_service`. Nothing was published under
+  the old name.
 - Breaking: names match `e1000e`'s, ruled by the architect. `DataPlane::channel` is
   `DataPlane::registers`. `DirectMemoryAccessRegion::bus_address` is
   `direct_memory_access_bus_address` and returns `memory_address_kinds::VirtualDeviceAddress`
