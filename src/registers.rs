@@ -2,8 +2,8 @@
 //! driver writes or reads.
 //!
 //! Transcribed from OpenBSD's `sys/dev/ic/dwqereg.h` (revision of 2026-07-31, commit
-//! `59ec3ab4d107`, ISC license, notice in the crate root), with `MAC_CONFIGURATION_LOOPBACK_MODE` from Linux's
-//! `stmmac/dwmac4.h` and `CHANNEL_RECEIVE_CONTROL_BUFFER_SIZE_SHIFT` from U-Boot's `dwc_eth_qos.h`. The media
+//! `59ec3ab4d107`, ISC license, notice in the crate root), with `MAC_CONFIGURATION_LOOPBACK_MODE` and the
+//! receive buffer size field from ST's RM0433 (revision 9, section 58.11), which documents this controller. The media
 //! access control (MAC) and transaction layer are page `0x0000`; page `0x1000` holds the DMA channel's tail pointers beside its ring
 //! bases and the controller's software reset, and there is no input-output memory management unit (IOMMU), so a process given that page
 //! can repoint a ring and reset the MAC.
@@ -34,14 +34,14 @@ pub(crate) const MAC_CONFIGURATION_TRANSMITTER_ENABLE: u32 = 1 << 1;
 #[doc(alias = "GMAC_MAC_CONF_DCRS")]
 #[doc(alias = "MAC_CONF_DCRS")]
 pub(crate) const MAC_CONFIGURATION_DISABLE_CARRIER_SENSE_DURING_TRANSMISSION: u32 = 1 << 9;
-/// **Loopback mode** (`GMAC_CONFIG_LM`, `dwmac4.h`): the MAC returns what it transmits to its own
-/// receive path. The coherence probe uses it so the measurement does not depend on a cable or a
-/// link partner. Linux calls it `CONFIG_LM` in `dwmac4.h`; the media access control (MAC)
-/// configuration register's bit is also spelled `MAC_CONF_LM`.
+/// **Loopback mode** (`LM`, bit 12 of `ETH_MACCR`, ST RM0433 revision 9, section 58.11.4): the MAC
+/// returns what it transmits to its own receive path. The coherence probe uses it so the
+/// measurement does not depend on a cable or a link partner. The manual notes the receive clock
+/// input is still required, since the transmit clock is not looped back internally. No BSD
+/// driver names the bit; every bit both the manual and OpenBSD's `GMAC_MAC_CONF_*` name sits in
+/// the same place.
 #[doc(alias = "loopback mode")]
-#[doc(alias = "GMAC_CONFIG_LM")]
-#[doc(alias = "CONFIG_LM")]
-#[doc(alias = "MAC_CONF_LM")]
+#[doc(alias = "LM")]
 pub(crate) const MAC_CONFIGURATION_LOOPBACK_MODE: u32 = 1 << 12;
 /// **Full duplex** (`GMAC_MAC_CONF_DM`, `dwqereg.h`): the bit is set for full duplex and clear
 /// for half. The databook calls the bit Duplex Mode.
@@ -348,15 +348,15 @@ pub(crate) const CHANNEL_RECEIVE_CONTROL_REGISTER: u32 = 0x1108;
 #[doc(alias = "start receive")]
 #[doc(alias = "GMAC_CHAN_RX_CONTROL_SR")]
 pub(crate) const CHANNEL_RECEIVE_CONTROL_START_RECEIVE: u32 = 1 << 0;
-/// **Receive buffer size shift** (`EQOS_DMA_CH0_RX_CONTROL_RBSZ_SHIFT`, `dwc_eth_qos.h`): the
-/// field holds bytes, bits 14:1 (Linux's `DMA_RBSZ_MASK`). OpenBSD never writes it and relies on
+/// **Receive buffer size shift** (`RBSZ[13:0]`, bits 14:1 of `ETH_DMACRXCR`, ST RM0433 revision 9,
+/// section 58.11.2): the field holds bytes, a multiple of 4. OpenBSD never writes it and relies on
 /// the reset value; this driver writes it because a field nobody wrote is a fact about whoever
 /// ran last.
 #[doc(alias = "receive buffer size shift")]
 #[doc(alias = "EQOS_DMA_CH0_RX_CONTROL_RBSZ_SHIFT")]
 pub(crate) const CHANNEL_RECEIVE_CONTROL_BUFFER_SIZE_SHIFT: u32 = 1;
-/// **Receive buffer size mask** (`EQOS_DMA_CH0_RX_CONTROL_RBSZ_MASK`, `dwc_eth_qos.h`), applied
-/// after the shift.
+/// **Receive buffer size mask** (`RBSZ[13:0]`, RM0433; U-Boot spells it
+/// `EQOS_DMA_CH0_RX_CONTROL_RBSZ_MASK`), applied after the shift.
 #[doc(alias = "receive buffer size mask")]
 #[doc(alias = "EQOS_DMA_CH0_RX_CONTROL_RBSZ_MASK")]
 pub(crate) const CHANNEL_RECEIVE_CONTROL_BUFFER_SIZE_BYTES_MASK: u32 = 0x3fff;

@@ -5,6 +5,11 @@ sentence beside it.
 
 ## 0.1.0-pre.3
 
+- Every value is now sourced from BSD drivers or vendor manuals, with no other kernel as the
+  model. The MAC loopback bit and the receive buffer size field cite ST's RM0433, the
+  `YT8531`'s identifier its datasheet, and the receive clock enable bit NetBSD's `mcommphy.c`.
+  No value changed. The crate-private sleep bit is renamed `SLEEP_CONTROL_1_SLEEP_MODE_ENABLE`
+  after the datasheet's sleep mode.
 - The caller chooses the ring sizes. `DataPlane` takes two const parameters,
   `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES`, defaulting to `RECEIVE_ENTRIES` (64) and
   `TRANSMIT_ENTRIES` (16), so `DataPlane<R, C>` and every existing item keep their meaning.

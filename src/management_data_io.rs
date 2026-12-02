@@ -5,8 +5,8 @@
 //! The command word and the busy-bit poll are OpenBSD's `dwqe_mii_readreg` and
 //! `dwqe_mii_writereg` (`sys/dev/ic/dwqe.c`, ISC license, notice in the crate root): the data
 //! first on a write, then the address with the busy bit set, then wait for the controller to clear
-//! it. The clause 22 register numbers and bits are the standard's, named as Linux's
-//! `include/uapi/linux/mii.h` or OpenBSD's `sys/dev/mii/mii.h` names them, as each constant says. Each constant spells out what the source abbreviates, and the
+//! it. The clause 22 register numbers and bits are the standard's, named as OpenBSD's
+//! `sys/dev/mii/mii.h` names them. Each constant spells out what the source abbreviates, and the
 //! source's spelling (`MII_` or `BMCR_` prefix included) is in its documentation and in a
 //! `#[doc(alias)]`; its documentation opens with its full name and its source's spelling.
 //!
@@ -22,15 +22,15 @@ use crate::{Hardware, registers};
 pub(crate) const CLOCK_RANGE_SHIFT: u32 = 8;
 /// **The rate range of the control and status register (CSR) clock**, which sets the divider
 /// that makes the management data clock (MDC) from it. Each variant is the databook's clock
-/// range field value, as OpenBSD's `dwqereg.h` (`GMAC_MAC_MDIO_ADDR_CR_*`) and Linux's
-/// `include/linux/stmmac.h` (`STMMAC_CSR_*`) name them; the divider each picks is in its
-/// documentation.
+/// range field value, as OpenBSD's `dwqereg.h` names them (`GMAC_MAC_MDIO_ADDR_CR_*`); the
+/// divider each picks is in its documentation, and ST's RM0433 (`CR` in `ETH_MACMDIOAR`) agrees
+/// for the six it documents.
 ///
 /// The choice only has to keep MDC at or under the standard's 2.5 megahertz. The default, the
 /// largest divider, does that for every CSR clock up to 810 megahertz and merely runs MDC slower
 /// below, which MDIO tolerates, so a caller with no clock rate to ask needs none, at the cost of
 /// slower physical layer device register access during bring-up (tens of microseconds per access
-/// rather than a few). Linux and OpenBSD read the clock's rate and pick the matching range; a
+/// rather than a few). OpenBSD reads the clock's rate and picks the matching range; a
 /// caller that knows its rate does the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]

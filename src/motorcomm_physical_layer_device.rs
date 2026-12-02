@@ -9,12 +9,12 @@
 //! spell out what the two registers are. OpenBSD's `ytphy.c` names both (`YT8511_EXT_SLEEP_CTRL`
 //! and `YT8511_EXT_CLK_GATE`), and so does FreeBSD's `sys/dev/mii/mcommphy.c`
 //! (`PHY_SLEEP_CONTROL1_REG` and `PHY_CLOCK_GATING_REG`, at `freebsd/freebsd-src@2ad32d3a6868`);
-//! the words "sleep control 1" and "clock gating" are FreeBSD's and Linux's. Each constant's
-//! documentation gives the OpenBSD, Linux and FreeBSD spellings. The one bit this driver clears in
-//! each, and [`MOTORCOMM_YT8531_PHYSICAL_LAYER_DEVICE_ID`] (OpenBSD and FreeBSD match the organizationally unique identifier (OUI) and
-//! model, not the whole identifier), are named by neither BSD source. They come from Linux's
-//! `drivers/net/phy/motorcomm.c` (at `torvalds/linux@fc697291ad0a`), read as facts about the part;
-//! why this driver writes them is at each. Every other register and bit here is OpenBSD's. Each
+//! the words "sleep control 1" and "clock gating" are FreeBSD's. Each constant's documentation
+//! gives the OpenBSD and FreeBSD spellings. The receive clock bit this driver clears is NetBSD's
+//! (`sys/dev/mii/mcommphy.c`, revision 1.6). [`MOTORCOMM_YT8531_PHYSICAL_LAYER_DEVICE_ID`] is
+//! Motorcomm's `YT8531` datasheet's (version 1.01 of 2023-06-14, tables 32 and 33); OpenBSD's
+//! `miidevs` gives its organizationally unique identifier (OUI) and model. The sleep bit is named
+//! by no BSD source nor that datasheet; why it is kept is at it. Every other register and bit here is OpenBSD's. Each
 //! register and bit constant's documentation opens with what it is, then its source's full
 //! spelling and file. The vendor tree states register values and mainline states physical
 //! quantities; [`Settings::from_mainline`] converts the second to the first. A caller whose tree
@@ -24,10 +24,10 @@
 use crate::link::{Link, LinkSpeed};
 use crate::management_data_io::{self, ManagementDataIo};
 
-/// **The `YT8531`'s physical layer device identifier** (`PHY_ID_YT8531`, `motorcomm.c`), `PHYSICAL_LAYER_DEVICE_ID_1_REGISTER << 16 | PHYSICAL_LAYER_DEVICE_ID_2_REGISTER`,
-/// matched exactly there; OpenBSD matches the OUI and model.
+/// **The `YT8531`'s physical layer device identifier**, `PHYSICAL_LAYER_DEVICE_ID_1_REGISTER << 16 | PHYSICAL_LAYER_DEVICE_ID_2_REGISTER`:
+/// the datasheet's reset values, OUI `0x13d47a` (OpenBSD `miidevs` `MOTORCOMM`), model `0x11`
+/// (`YT8531`) and revision `0xb`. Matched exactly, revision included; OpenBSD matches the OUI and model.
 #[doc(alias = "yt8531 identifier")]
-#[doc(alias = "PHY_ID_YT8531")]
 pub const MOTORCOMM_YT8531_PHYSICAL_LAYER_DEVICE_ID: u32 = 0x4f51_e91b;
 
 /// **Extended register address port** (`YT8511_REG_ADDR`, `ytphy.c`): write an extended register's
@@ -42,34 +42,34 @@ pub(crate) const EXTENDED_REGISTER_BUS_ADDRESS_PORT: u8 = 0x1e;
 pub(crate) const EXTENDED_REGISTER_DATA_PORT: u8 = 0x1f;
 
 /// **Clock gate register** (`YT8511_EXT_CLK_GATE`, `ytphy.c`). FreeBSD calls it
-/// `PHY_CLOCK_GATING_REG` (`mcommphy.c`) and Linux `YT8521_CLOCK_GATING_REG` (`motorcomm.c`).
+/// `PHY_CLOCK_GATING_REG` and NetBSD `YT8521_CLOCK_GATING_REG` (both `mcommphy.c`).
 #[doc(alias = "clock gating register")]
 #[doc(alias = "YT8511_EXT_CLK_GATE")]
 #[doc(alias = "PHY_CLOCK_GATING_REG")]
 pub const MOTORCOMM_EXTENDED_CLOCK_GATING_REGISTER: u16 = 0x000c;
-/// **Clock gating register, receive clock enable** (`YT8521_CGR_RX_CLK_EN`, `motorcomm.c`). Clear
-/// it to keep the receive clock running with no cable; Linux clears it for
-/// `motorcomm,keep-pll-enabled`. Cleared here unconditionally, because the controller's
-/// software reset does not complete without a receive clock from the physical layer device (Linux's stmmac carries
-/// `phylink_rx_clk_stop_block` for the same reason), and a board booted with its cable out must
-/// still reset cleanly rather than refuse.
+/// **Clock gating register, receive clock enable** (`YT8521_RX_CLK_EN`, NetBSD `mcommphy.c`). Clear
+/// it to keep the receive clock running with no cable. Cleared here unconditionally, because the
+/// controller's software reset does not complete without every clock from the physical layer
+/// device (ST's RM0433, revision 9, `SWR` in `ETH_DMAMR`: all of its input clocks must be present),
+/// and a board booted with its cable out must still reset cleanly rather than refuse. NetBSD
+/// defines the bit and does not write it.
 #[doc(alias = "receive clock enable")]
-#[doc(alias = "YT8521_CGR_RX_CLK_EN")]
+#[doc(alias = "YT8521_RX_CLK_EN")]
 pub(crate) const CLOCK_GATING_RECEIVE_CLOCK_ENABLE: u16 = 1 << 12;
 /// **Extended register, sleep control** (`YT8511_EXT_SLEEP_CTRL`, `ytphy.c`). FreeBSD calls it
-/// `PHY_SLEEP_CONTROL1_REG` (`mcommphy.c`) and Linux `YT8521_EXTREG_SLEEP_CONTROL1_REG`
-/// (`motorcomm.c`).
+/// `PHY_SLEEP_CONTROL1_REG` and NetBSD `YT8521_SLEEP_CONTROL1_REG` (both `mcommphy.c`); all three
+/// name only its bit 14, the phase-locked loop kept on in sleep.
 #[doc(alias = "extended register, sleep control 1")]
 #[doc(alias = "YT8511_EXT_SLEEP_CTRL")]
 #[doc(alias = "PHY_SLEEP_CONTROL1_REG")]
 pub const MOTORCOMM_EXTENDED_SLEEP_CONTROL_1_REGISTER: u16 = 0x0027;
-/// **Sleep control 1, sleep switch** (`YT8521_ESC1R_SLEEP_SW`, `motorcomm.c`). Clear it to stop the
-/// physical layer device sleeping when the cable is out, which also stops its clocks. Linux clears it for
-/// `motorcomm,auto-sleep-disabled`; this driver clears it for
+/// **Sleep control 1, sleep mode enable** (bit 15). Clear it to stop the physical layer device
+/// entering the datasheet's link down power saving (section 4.17: after 40 seconds with no signal
+/// it disables almost every circuit), which also stops its clocks. This driver clears it for
 /// [`CLOCK_GATING_RECEIVE_CLOCK_ENABLE`]'s reason. The cost is the physical layer device's idle power with no cable.
-#[doc(alias = "sleep switch")]
-#[doc(alias = "YT8521_ESC1R_SLEEP_SW")]
-pub(crate) const SLEEP_CONTROL_1_SLEEP_SWITCH: u16 = 1 << 15;
+#[doc(alias = "sleep mode enable")]
+#[doc(alias = "link down power saving")]
+pub(crate) const SLEEP_CONTROL_1_SLEEP_MODE_ENABLE: u16 = 1 << 15;
 /// **Extended register, chip configuration** (`YT8521_EXT_CHIP_CONFIG`, `ytphy.c`).
 #[doc(alias = "extended register, chip configuration")]
 #[doc(alias = "YT8521_EXT_CHIP_CONFIG")]
@@ -137,7 +137,7 @@ pub(crate) const RECEIVE_DATA_DRIVE_FIELDS_DO_NOT_OVERLAP: () =
 #[doc(alias = "YT8521_EXT_SYNCE_CFG")]
 pub(crate) const EXTENDED_SYNCHRONOUS_ETHERNET_CONFIGURATION_REGISTER: u16 = 0xa012;
 /// **Synchronous Ethernet clock output enable** (`YT8531_EN_SYNC_E`, `ytphy.c`). Neither JH7110
-/// tree asks for it, so it is cleared, as OpenBSD and Linux both do when
+/// tree asks for it, so it is cleared, as OpenBSD and NetBSD both do when
 /// `motorcomm,clk-out-frequency-hz` is absent.
 #[doc(alias = "synchronous ethernet clock output enable")]
 #[doc(alias = "YT8531_EN_SYNC_E")]
@@ -242,7 +242,7 @@ pub enum PadDriveStrength {
 pub enum SettingsSource {
     /// The vendor U-Boot's register-value properties.
     VendorTree,
-    /// Mainline Linux's picosecond and microamp properties.
+    /// The mainline binding's picosecond and microamp properties.
     MainlineTree,
     /// Neither: the caller's own defaults for its board.
     Fallback,
@@ -460,7 +460,7 @@ pub(crate) const SETTINGS_WORD_FIELDS_DO_NOT_OVERLAP: () = assert!(
 /// **The pad drive code for a current at a voltage**, OpenBSD's `ytphy_yt8531_ds_map`, or `None`
 /// for a pair the table has no code for, which includes everything at 2.5 V. OpenBSD writes the
 /// part's default of 3 for such a pair and goes on, and so does [`configure`], which says so in
-/// [`Applied`]; Linux refuses the probe instead (`yt8531_set_ds`).
+/// [`Applied`]; NetBSD's `mcomm_yt8531_ds` writes the same default.
 pub(crate) fn mapped_drive_code(voltage_millivolts: u32, strength: PadDriveStrength) -> Option<u8> {
     const MAP: [(u32, u32, u8); 16] = [
         (1800, 1200, 0),
@@ -683,7 +683,7 @@ fn configure_extended_registers(
         bus,
         physical_layer_device_bus_address,
         MOTORCOMM_EXTENDED_SLEEP_CONTROL_1_REGISTER,
-        SLEEP_CONTROL_1_SLEEP_SWITCH,
+        SLEEP_CONTROL_1_SLEEP_MODE_ENABLE,
         0,
     )?;
     Ok(Applied {
@@ -1123,7 +1123,7 @@ mod tests {
         );
         assert_eq!(
             physical_layer_device.extended(MOTORCOMM_EXTENDED_SLEEP_CONTROL_1_REGISTER)
-                & SLEEP_CONTROL_1_SLEEP_SWITCH,
+                & SLEEP_CONTROL_1_SLEEP_MODE_ENABLE,
             0
         );
         assert_eq!(
@@ -1204,15 +1204,15 @@ mod tests {
         );
     }
     /// The extended registers' bits, written out: the simulated physical layer device reads the same names, so only a
-    /// literal tells a misplaced bit from a right one. The first two take Linux's `motorcomm.c`
-    /// names and the other four OpenBSD's `ytphy.c` names, and every source that names a bit puts it
-    /// here.
+    /// literal tells a misplaced bit from a right one. The first is NetBSD's `mcommphy.c`, the
+    /// second is named by no BSD source (see its constant) and the other four are OpenBSD's
+    /// `ytphy.c`, and every source that names a bit puts it here.
     #[test]
     fn the_extended_register_bits_are_motorcomms() {
         assert_eq!(
             [
                 CLOCK_GATING_RECEIVE_CLOCK_ENABLE,
-                SLEEP_CONTROL_1_SLEEP_SWITCH,
+                SLEEP_CONTROL_1_SLEEP_MODE_ENABLE,
                 RECEIVE_CLOCK_DELAY_ENABLE,
                 LOW_DROPOUT_REGULATOR_2500_MILLIVOLTS,
                 REDUCED_GIGABIT_MEDIA_INDEPENDENT_INTERFACE_RECEIVE_DATA_DRIVE_STRENGTH_MASK,
@@ -1220,6 +1220,17 @@ mod tests {
             ],
             [0x1000, 0x8000, 0x0100, 0x0010, 0x1030, 0x0040]
         );
+    }
+
+    /// The identifier is the datasheet's three fields: OpenBSD's `miidevs` organizationally unique
+    /// identifier for Motorcomm and model for the `YT8531`, then the datasheet's revision.
+    #[test]
+    fn the_identifier_is_motorcomms_unique_identifier_model_and_revision() {
+        let high = MOTORCOMM_YT8531_PHYSICAL_LAYER_DEVICE_ID >> 16;
+        let low = MOTORCOMM_YT8531_PHYSICAL_LAYER_DEVICE_ID & 0xffff;
+        assert_eq!((high << 6) | (low >> 10), 0x13_d47a);
+        assert_eq!((low >> 4) & 0x3f, 0x11);
+        assert_eq!(low & 0xf, 0xb);
     }
 
     #[test]
