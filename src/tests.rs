@@ -764,6 +764,8 @@ fn a_start_on_a_device_that_will_not_stop_is_refused_and_the_region_is_kept() {
     );
     drop(data_plane);
     assert_eq!(network_interface_controller.region_handles(), 2);
+    #[cfg(miri)]
+    network_interface_controller.release_what_a_failed_stop_leaked();
 }
 
 /// A data plane that never started gives its parts straight back and its drop writes nothing.
@@ -802,6 +804,9 @@ fn a_start_on_channels_never_started_does_not_wait_for_them_to_stop() {
         channels_started(&network_interface_controller),
         (true, true)
     );
+    drop(data_plane);
+    #[cfg(miri)]
+    network_interface_controller.release_what_a_failed_stop_leaked();
 }
 
 /// A channel that takes a few looks to report itself stopped is waited for, not refused.
@@ -851,6 +856,9 @@ fn a_channel_restarted_after_a_failed_stop_is_still_awaited() {
         network_interface_controller.set_register(control, value | start);
     }
     assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
+    drop(data_plane);
+    #[cfg(miri)]
+    network_interface_controller.release_what_a_failed_stop_leaked();
 }
 
 /// Ring registers that differ from the region only in their high words still name other
@@ -892,6 +900,9 @@ fn a_receive_channel_that_will_not_stop_refuses_the_start_alone() {
         network_interface_controller.channel(),
     );
     assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
+    drop(data_plane);
+    #[cfg(miri)]
+    network_interface_controller.release_what_a_failed_stop_leaked();
 }
 
 /// Every error message of the crate, each in lower case with no closing period, and none repeated,

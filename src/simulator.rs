@@ -111,29 +111,44 @@ impl Memory {
         l
     }
 
-    fn cpu_byte(&self, offset: u64) -> u8 {
-        if self.mode == Mode::Coherent {
-            return self.dram.borrow()[offset as usize];
+    /// The CPU reads `out.len()` bytes at `offset`, a cache line at a time.
+    fn cpu_read(&self, offset: u64, out: &mut [u8]) {
+        let mut done = 0;
+        while done < out.len() {
+            let at = offset + done as u64;
+            let within = (at % LINE) as usize;
+            let count = (LINE as usize - within).min(out.len() - done);
+            let line = self.cpu_line(at);
+            out[done..done + count].copy_from_slice(&line[within..within + count]);
+            done += count;
         }
-        let key = offset / LINE;
-        let mut cache = self.cache.borrow_mut();
-        let l = cache.entry(key).or_insert_with(|| self.line(offset));
-        l[(offset % LINE) as usize]
     }
 
-    fn cpu_set(&self, offset: u64, b: u8) {
-        match self.mode {
-            Mode::Coherent => self.dram.borrow_mut()[offset as usize] = b,
-            Mode::WriteBackUnsnooped | Mode::WriteThroughUnsnooped => {
-                let key = offset / LINE;
-                let mut cache = self.cache.borrow_mut();
-                let l = cache.entry(key).or_insert_with(|| self.line(offset));
-                l[(offset % LINE) as usize] = b;
-                if self.mode == Mode::WriteThroughUnsnooped {
-                    self.dram.borrow_mut()[offset as usize] = b;
-                }
+    /// The CPU writes `source` at `offset`, a cache line at a time.
+    fn cpu_write(&self, offset: u64, source: &[u8]) {
+        let mut done = 0;
+        while done < source.len() {
+            let at = offset + done as u64;
+            let within = (at % LINE) as usize;
+            let count = (LINE as usize - within).min(source.len() - done);
+            let mut cache = self.cache.borrow_mut();
+            let line = cache.entry(at / LINE).or_insert_with(|| self.line(at));
+            line[within..within + count].copy_from_slice(&source[done..done + count]);
+            if self.mode == Mode::WriteThroughUnsnooped {
+                let start = at as usize;
+                self.dram.borrow_mut()[start..start + count]
+                    .copy_from_slice(&source[done..done + count]);
             }
+            done += count;
         }
+    }
+
+    /// The CPU's view of the line holding `offset`: its cached copy, or memory's, which it keeps.
+    fn cpu_line(&self, offset: u64) -> [u8; LINE as usize] {
+        let mut cache = self.cache.borrow_mut();
+        *cache
+            .entry(offset / LINE)
+            .or_insert_with(|| self.line(offset))
     }
 
     fn offset(&self, physical_address: u64, length: usize) -> Option<u64> {
@@ -186,18 +201,26 @@ unsafe impl DirectMemoryAccessRegion for Cpu {
             offset + out.len() as u64 <= Self::REGION_BYTES,
             "read outside the region"
         );
-        for (i, b) in out.iter_mut().enumerate() {
-            *b = self.0.cpu_byte(offset + i as u64);
+        if self.0.mode == Mode::Coherent {
+            // The device and the CPU share one view, so the bytes are memory's: one copy, not a
+            // look at a time, which Miri takes minutes to interpret across a whole region.
+            let start = offset as usize;
+            out.copy_from_slice(&self.0.dram.borrow()[start..start + out.len()]);
+            return;
         }
+        self.0.cpu_read(offset, out);
     }
     fn write_bytes(&mut self, offset: u64, source: &[u8]) {
         assert!(
             offset + source.len() as u64 <= Self::REGION_BYTES,
             "write outside the region"
         );
-        for (i, &b) in source.iter().enumerate() {
-            self.0.cpu_set(offset + i as u64, b);
+        if self.0.mode == Mode::Coherent {
+            let start = offset as usize;
+            self.0.dram.borrow_mut()[start..start + source.len()].copy_from_slice(source);
+            return;
         }
+        self.0.cpu_write(offset, source);
     }
 }
 
@@ -612,6 +635,24 @@ impl NetworkInterfaceController {
     pub(crate) fn region_handles(&self) -> usize {
         Rc::strong_count(&self.memory)
     }
+    /// Take back the handles a data plane leaked on purpose when a stop failed, so that Miri's
+    /// leak check sees a test that exercises that path as finished with them. Call it only once
+    /// every other handle is dropped: what remains beyond the controller's own is then exactly what
+    /// was leaked, and nothing will ever use it again.
+    #[cfg(miri)]
+    #[allow(unsafe_code)]
+    pub(crate) fn release_what_a_failed_stop_leaked(&self) {
+        // SAFETY: each pointer comes from an `Rc` this controller holds, and each decrement
+        // undoes one count that a forgotten handle took and can never give back.
+        unsafe {
+            while Rc::strong_count(&self.memory) > 1 {
+                Rc::decrement_strong_count(Rc::as_ptr(&self.memory));
+            }
+            while Rc::strong_count(&self.shared) > 1 {
+                Rc::decrement_strong_count(Rc::as_ptr(&self.shared));
+            }
+        }
+    }
     /// A register's current value.
     pub(crate) fn register(&self, offset: u32) -> u32 {
         self.shared.borrow().register(offset)
@@ -887,6 +928,22 @@ impl NetworkInterfaceController {
     }
 }
 
+impl NetworkInterfaceController {
+    /// What the simulated clock advances for a delay of `microseconds`. Under Miri a delay of one
+    /// microsecond advances it by 100, as a coarse clock does (see [`crate::bring_up::Port`]): a
+    /// wait that polls once a microsecond for a tenth of a second costs a thousand looks, not a
+    /// hundred thousand, which Miri takes most of an hour to interpret. Every wait still ends on
+    /// the same bound, and an elapsed time still divides evenly by the step.
+    #[cfg(miri)]
+    fn elapsed_by_delay(microseconds: u64) -> u64 {
+        if microseconds <= 1 { 100 } else { microseconds }
+    }
+    #[cfg(not(miri))]
+    fn elapsed_by_delay(microseconds: u64) -> u64 {
+        microseconds.max(1)
+    }
+}
+
 impl Hardware for NetworkInterfaceController {
     fn read(&mut self, offset: u32) -> u32 {
         match offset {
@@ -954,8 +1011,9 @@ impl Hardware for NetworkInterfaceController {
     }
 
     fn delay_microseconds(&mut self, microseconds: u64) {
-        self.clock_microseconds += microseconds.max(1);
-        self.delayed.0 += microseconds.max(1);
+        let elapsed = Self::elapsed_by_delay(microseconds);
+        self.clock_microseconds += elapsed;
+        self.delayed.0 += elapsed;
         self.delayed.1 += 1;
         assert!(
             self.delayed.0 <= DELAY_BOUND_MICROSECONDS && self.delayed.1 <= DELAY_BOUND_CALLS,
