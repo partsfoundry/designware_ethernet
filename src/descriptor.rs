@@ -107,7 +107,7 @@ pub(crate) const TRANSMIT_DESCRIPTOR_WORD_3_FRAME_LENGTH_BYTES_MASK: u32 = 0x7ff
 pub(crate) const TRANSMIT_DESCRIPTOR_WORD_3_ERROR_SUMMARY: u32 = 1 << 15;
 
 /// **A receive descriptor handed to the device**: the buffer's address in words 0 and 1 (low and
-/// high 32 bits, as OpenBSD and Linux's `dwmac4_set_addr` both write it), word 2 clear, and word 3
+/// high 32 bits, as OpenBSD's `dwqe_fill_rx_ring` writes it), word 2 clear, and word 3
 /// owned, interrupt-on-completion, buffer 1 valid. As two little-endian `u64`s: words 0 and 1,
 /// then words 2 and 3.
 pub(crate) const fn receive_descriptor_words(buffer_physical_address: u64) -> [u64; 2] {

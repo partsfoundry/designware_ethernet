@@ -366,7 +366,7 @@ impl PhysicalLayerDevice {
         );
         extended.insert(
             motorcomm_physical_layer_device::MOTORCOMM_EXTENDED_SLEEP_CONTROL_1_REGISTER,
-            motorcomm_physical_layer_device::SLEEP_CONTROL_1_SLEEP_SWITCH | 1 << 14,
+            motorcomm_physical_layer_device::SLEEP_CONTROL_1_SLEEP_MODE_ENABLE | 1 << 14,
         );
         extended.insert(
             motorcomm_physical_layer_device::MOTORCOMM_EXTENDED_CLOCK_GATING_REGISTER,

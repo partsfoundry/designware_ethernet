@@ -70,12 +70,12 @@ src/network_interface_controller.rs:798 # share no bit (asserted beside it, MAC_
 src/network_interface_controller.rs:799 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
 src/network_interface_controller.rs:800 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
 src/network_interface_controller.rs:801 # share no bit (asserted beside it, MAC_CONFIGURATION_BITS_DO_NOT_OVERLAP)
-src/registers.rs:28 # 1 << 0 and 1 >> 0 are both 1
-src/registers.rs:94 # 1 << 0 and 1 >> 0 are both 1
-src/registers.rs:102 # 1 << 0 and 1 >> 0 are both 1
-src/registers.rs:167 # 1 << 0 and 1 >> 0 are both 1
-src/registers.rs:261 # 1 << 0 and 1 >> 0 are both 1
-src/registers.rs:269 # 1 << 0 and 1 >> 0 are both 1
-src/registers.rs:329 # 1 << 0 and 1 >> 0 are both 1
-src/registers.rs:350 # 1 << 0 and 1 >> 0 are both 1
-src/registers.rs:435 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:29 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:95 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:103 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:168 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:262 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:270 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:330 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:351 # 1 << 0 and 1 >> 0 are both 1
+src/registers.rs:436 # 1 << 0 and 1 >> 0 are both 1

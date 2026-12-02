@@ -103,10 +103,10 @@ pub unsafe trait DirectMemoryAccessRegionBytes {
 ///
 /// [`Tails::barrier`] orders the region against the device on every architecture the crate builds
 /// for: on `x86_64` a compiler fence (`core::sync::atomic::compiler_fence`) is enough, since the
-/// processor keeps stores in order and loads in order; on `aarch64` it is `dmb osh` (Linux's
-/// `dma_wmb` and `dma_rmb` are its store and load halves, `dmb oshst` and `dmb oshld`); on
-/// `riscv64`, the JH7110's architecture, it is `fence iorw, iorw` (Linux orders a store before a
-/// register write with `fence w, o` and two loads with `fence r, r`).
+/// processor keeps stores in order and loads in order; on `aarch64` it is `dmb osh` (the Arm
+/// Architecture Reference Manual's `dmb oshst` and `dmb oshld` are its store and load halves); on
+/// `riscv64`, the JH7110's architecture, it is `fence iorw, iorw` (its narrower fences order a
+/// store before a register write with `fence w, o` and two loads with `fence r, r`).
 pub trait Tails {
     /// Write the receive tail pointer's low 32 bits
     /// ([`registers::CHANNEL_RECEIVE_DESCRIPTOR_TAIL_POINTER_REGISTER`]), as one volatile 32-bit
@@ -215,7 +215,7 @@ const STOP_POLL_MICROSECONDS: u64 = 10;
 /// process-stopped bits still not raised after [`STOP_LIMIT_MICROSECONDS`], zero when every channel
 /// is stopped; the first look costs no delay, so channels that stop at once cost none.
 ///
-/// Linux's `stmmac` and OpenBSD's `dwqe` clear the start bits and do not wait. Here the wait is
+/// OpenBSD's `dwqe_down` and FreeBSD's `eqos` clear the start bits and do not wait. Here the wait is
 /// what lets the region be released afterwards: a channel still finishing a descriptor fetch or a
 /// write-back still reaches the region.
 pub(crate) fn stop_channels(hardware: &mut impl Hardware, pending: u32) -> u32 {

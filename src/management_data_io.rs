@@ -5,8 +5,8 @@
 //! The command word and the busy-bit poll are OpenBSD's `dwqe_mii_readreg` and
 //! `dwqe_mii_writereg` (`sys/dev/ic/dwqe.c`, ISC license, notice in the crate root): the data
 //! first on a write, then the address with the busy bit set, then wait for the controller to clear
-//! it. The clause 22 register numbers and bits are the standard's, named as Linux's
-//! `include/uapi/linux/mii.h` or OpenBSD's `sys/dev/mii/mii.h` names them, as each constant says. Each constant spells out what the source abbreviates, and the
+//! it. The clause 22 register numbers and bits are the standard's, named as OpenBSD's
+//! `sys/dev/mii/mii.h` names them. Each constant spells out what the source abbreviates, and the
 //! source's spelling (`MII_` or `BMCR_` prefix included) is in its documentation and in a
 //! `#[doc(alias)]`; its documentation opens with its full name and its source's spelling.
 //!
@@ -21,16 +21,16 @@ use crate::{Hardware, registers};
 #[doc(alias = "GMAC_MAC_MDIO_ADDR_CR_SHIFT")]
 pub(crate) const CLOCK_RANGE_SHIFT: u32 = 8;
 /// **The rate range of the control and status register (CSR) clock**, which sets the divider
-/// that makes the management data clock (MDC) from it. Each variant is the databook's clock
-/// range field value, as OpenBSD's `dwqereg.h` (`GMAC_MAC_MDIO_ADDR_CR_*`) and Linux's
-/// `include/linux/stmmac.h` (`STMMAC_CSR_*`) name them; the divider each picks is in its
-/// documentation.
+/// that makes the management data clock (MDC) from it. Each variant is the controller's clock
+/// range field value, as OpenBSD's `dwqereg.h` names them (`GMAC_MAC_MDIO_ADDR_CR_*`); the
+/// divider each picks is in its documentation, and RM0433 (`CR` in `ETH_MACMDIOAR`) agrees
+/// for the six it documents; no BSD source or manual gives the other two, 204 and 324.
 ///
 /// The choice only has to keep MDC at or under the standard's 2.5 megahertz. The default, the
 /// largest divider, does that for every CSR clock up to 810 megahertz and merely runs MDC slower
 /// below, which MDIO tolerates, so a caller with no clock rate to ask needs none, at the cost of
 /// slower physical layer device register access during bring-up (tens of microseconds per access
-/// rather than a few). Linux and OpenBSD read the clock's rate and pick the matching range; a
+/// rather than a few). OpenBSD reads the clock's rate and picks the matching range; a
 /// caller that knows its rate does the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
@@ -54,11 +54,11 @@ pub enum ClockRange {
     /// 250 to 300 megahertz: divided by 124 (`GMAC_MAC_MDIO_ADDR_CR_250_300`).
     #[doc(alias = "GMAC_MAC_MDIO_ADDR_CR_250_300")]
     From250To300Megahertz,
-    /// 300 to 500 megahertz: divided by 204 (`GMAC_MAC_MDIO_ADDR_CR_300_500`).
+    /// 300 to 500 megahertz: divided by 204 (`GMAC_MAC_MDIO_ADDR_CR_300_500`), unsourced.
     #[doc(alias = "GMAC_MAC_MDIO_ADDR_CR_300_500")]
     From300To500Megahertz,
     /// 500 to 800 megahertz: divided by 324 (`GMAC_MAC_MDIO_ADDR_CR_500_800`), the largest
-    /// divider and the default.
+    /// divider and the default; unsourced, like 204.
     #[doc(alias = "GMAC_MAC_MDIO_ADDR_CR_500_800")]
     #[default]
     From500To800Megahertz,
@@ -93,9 +93,9 @@ impl ClockRange {
     }
 }
 
-/// **The clock range field's mask**, four bits at [`CLOCK_RANGE_SHIFT`] (`GMAC_MAC_MDIO_ADDR_CR_MASK`,
-/// `dwqereg.h`, after the shift).
-#[doc(alias = "GMAC_MAC_MDIO_ADDR_CR_MASK")]
+/// **The clock range field's mask**, four bits at [`CLOCK_RANGE_SHIFT`] (`CR[3:0]`, bits 11:8 of
+/// `ETH_MACMDIOAR`, RM0433); NetBSD's and FreeBSD's `GMAC_MAC_MDIO_ADDRESS_CR_MASK` is three.
+#[doc(alias = "GMAC_MAC_MDIO_ADDRESS_CR_MASK")]
 pub(crate) const CLOCK_RANGE_FIELD_MASK: u32 = 0xf;
 /// **MDIO physical layer device address shift** (`GMAC_MAC_MDIO_ADDR_PA_SHIFT`, `dwqereg.h`).
 #[doc(alias = "GMAC_MAC_MDIO_ADDR_PA_SHIFT")]
@@ -123,13 +123,13 @@ const POLL_MICROSECONDS: u64 = 10;
 #[doc(alias = "basic mode control register")]
 #[doc(alias = "MII_BMCR")]
 pub(crate) const BASIC_MODE_CONTROL_REGISTER: u8 = 0x00;
-/// **Autonegotiation restart** (`BMCR_ANRESTART`, `mii.h`), self-clearing.
+/// **Autonegotiation restart** (`BMCR_STARTNEG`, `mii.h`), self-clearing.
 #[doc(alias = "autonegotiation restart")]
-#[doc(alias = "BMCR_ANRESTART")]
+#[doc(alias = "BMCR_STARTNEG")]
 pub(crate) const BASIC_MODE_CONTROL_AUTONEGOTIATION_RESTART: u16 = 1 << 9;
-/// **Autonegotiation enable** (`BMCR_ANENABLE`, `mii.h`).
+/// **Autonegotiation enable** (`BMCR_AUTOEN`, `mii.h`).
 #[doc(alias = "autonegotiation enable")]
-#[doc(alias = "BMCR_ANENABLE")]
+#[doc(alias = "BMCR_AUTOEN")]
 pub(crate) const BASIC_MODE_CONTROL_AUTONEGOTIATION_ENABLE: u16 = 1 << 12;
 /// **Reset to the default state** (`BMCR_RESET`, `mii.h`): a software reset of the physical layer device,
 /// self-clearing.
@@ -140,10 +140,10 @@ pub(crate) const BASIC_MODE_CONTROL_RESET: u16 = 1 << 15;
 #[doc(alias = "basic mode status register")]
 #[doc(alias = "MII_BMSR")]
 pub(crate) const BASIC_MODE_STATUS_REGISTER: u8 = 0x01;
-/// **Link status** (`BMSR_LSTATUS`, `mii.h`), latched low: a link that dropped since the last read
+/// **Link status** (`BMSR_LINK`, `mii.h`), latched low: a link that dropped since the last read
 /// reads zero once, so the current state is the second of two reads.
 #[doc(alias = "link status")]
-#[doc(alias = "BMSR_LSTATUS")]
+#[doc(alias = "BMSR_LINK")]
 pub(crate) const BASIC_MODE_STATUS_LINK_STATUS: u16 = 1 << 2;
 /// **Isolate** (`BMCR_ISO`, OpenBSD `sys/dev/mii/mii.h`): the physical layer device is electrically isolated from
 /// the MAC.
@@ -221,18 +221,18 @@ pub(crate) const STATUS_1000BASE_T_LINK_PARTNER_FULL_DUPLEX_CAPABLE: u16 = 0x080
 #[doc(alias = "link partner 1000base-t half duplex")]
 #[doc(alias = "GTSR_LP_1000THDX")]
 pub(crate) const STATUS_1000BASE_T_LINK_PARTNER_HALF_DUPLEX_CAPABLE: u16 = 0x0400;
-/// **Autonegotiation complete** (`BMSR_ANEGCOMPLETE`, `mii.h`).
-#[doc(alias = "BMSR_ANEGCOMPLETE")]
+/// **Autonegotiation complete** (`BMSR_ACOMP`, `mii.h`).
+#[doc(alias = "BMSR_ACOMP")]
 pub(crate) const BASIC_MODE_STATUS_AUTONEGOTIATION_COMPLETE: u16 = 1 << 5;
-/// **Physical layer device identifier 1** (`MII_PHYSID1`, `mii.h`), clause 22: the
+/// **Physical layer device identifier 1** (`MII_PHYIDR1`, `mii.h`), clause 22: the
 /// identifier's high half.
 #[doc(alias = "physical layer device identifier 1")]
-#[doc(alias = "MII_PHYSID1")]
+#[doc(alias = "MII_PHYIDR1")]
 pub(crate) const PHYSICAL_LAYER_DEVICE_ID_1_REGISTER: u8 = 0x02;
-/// **Physical layer device identifier 2** (`MII_PHYSID2`, `mii.h`), clause 22: the
+/// **Physical layer device identifier 2** (`MII_PHYIDR2`, `mii.h`), clause 22: the
 /// identifier's low half (the low four bits are the revision).
 #[doc(alias = "physical layer device identifier 2")]
-#[doc(alias = "MII_PHYSID2")]
+#[doc(alias = "MII_PHYIDR2")]
 pub(crate) const PHYSICAL_LAYER_DEVICE_ID_2_REGISTER: u8 = 0x03;
 
 /// Why an MDIO command did not complete.

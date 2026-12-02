@@ -9,9 +9,11 @@
 //! and starts the DMA; a network-stack half fills descriptors and moves the tail pointers. Adapted
 //! from OpenBSD's `dwqe` (`sys/dev/ic/dwqe.c`, `dwqereg.h`, `sys/dev/fdt/if_dwqe_fdt.c`, whose
 //! JH7110 path reads `starfive,tx-use-rgmii-clk`) `ytphy` (`sys/dev/mii/ytphy.c`) and
-//! `ukphy_status` (`sys/dev/mii/ukphy_subr.c`); FreeBSD's `eqos` was a cross-check, and GPL sources
-//! gave hardware facts only, no code. Those were Linux's `stmmac` and `dwmac-starfive.c`,
-//! `include/uapi/linux/mii.h`, `include/linux/stmmac.h` and `drivers/net/phy/motorcomm.c`.
+//! `ukphy_status` (`sys/dev/mii/ukphy_subr.c`). FreeBSD's and NetBSD's `eqos` and `mcommphy` give
+//! the names OpenBSD lacks, such as the receive clock enable bit. Most facts no BSD driver names
+//! come from vendor manuals, as each constant says: the `STM32H7` reference manual (RM0433) for
+//! the controller, Motorcomm's `YT8531` datasheet for the part. The sleep bit and two clock range
+//! dividers have no source of either kind, and each says so.
 
 //! The Internet Systems Consortium (ISC) license requires this notice:
 //!
