@@ -3,7 +3,7 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## Unreleased
+## 0.1.0-pre.3
 
 - The caller chooses the ring sizes. `DataPlane` takes two const parameters,
   `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES`, defaulting to `RECEIVE_ENTRIES` (64) and
