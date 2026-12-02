@@ -5,6 +5,18 @@ sentence beside it.
 
 ## Unreleased
 
+- The caller chooses the ring sizes. `DataPlane` takes two const parameters,
+  `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES`, defaulting to `RECEIVE_ENTRIES` (64) and
+  `TRANSMIT_ENTRIES` (16), so `DataPlane<R, C>` and every existing item keep their meaning.
+  `DataPlane::with_ring_entries`, `network_interface_controller::configure_with_ring_entries` and
+  `bring_up::bring_up_with_motorcomm_yt8531_and_ring_entries` take other sizes, and
+  `layout::RegionLayout` gives the region's size and offsets for them. Each ring holds from 2 to
+  `layout::MAXIMUM_RING_ENTRIES` (256) descriptors in its own page; only the buffers grow. A size
+  out of that range does not compile. Those three take a region, or a bring-up port, that also
+  implements the new `unsafe trait DirectMemoryAccessRegionBytes`. Its `REGION_BYTES` states how
+  much memory the region holds. A layout larger than that does not compile, so a region sized for
+  the default rings is never handed larger ones. It is a trait of its own because an associated
+  constant on `DirectMemoryAccessRegion` would end `dyn DirectMemoryAccessRegion`.
 - Breaking: `StationMacAddress::new` and `network_interface_controller::station_mac_address` return
   a `Result`. Its `StationMacAddressError` says through `kind()` which cause refused the octets
   (all zeros, all ones, multicast), and `into_inner` hands them back. Before, each returned `None`

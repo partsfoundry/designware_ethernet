@@ -68,20 +68,26 @@ pub(crate) const PROBE_PAYLOAD_SET_BIT_AND_COUNTER_DO_NOT_OVERLAP: () = assert!(
 ///
 /// The [`TransmitError`] the transmit gives for the probe frame, which on a ring just posted means
 /// the transmit ring was not empty.
-pub(crate) fn prepare(
-    data_plane: &mut Rings,
+pub(crate) fn prepare<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(
+    data_plane: &mut Rings<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>,
     region: &mut impl DirectMemoryAccessRegion,
     tails: &mut impl Tails,
     station_mac_address: StationMacAddress,
 ) -> Result<(), TransmitError> {
     data_plane.post(region, tails);
     let poison = [POISON; PROBE_FRAME_BYTES + CRC_BYTES];
-    region.write_bytes(layout::receive_buffer(0), &poison);
+    region.write_bytes(
+        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(0),
+        &poison,
+    );
     // A copy of the poison, so the read-back covers exactly the bytes poisoned: a second length
     // written out here could drift from the first, and `simulator::Memory`'s write-allocate cache would
     // hide a short one.
     let mut back = poison;
-    region.read_bytes(layout::receive_buffer(0), &mut back);
+    region.read_bytes(
+        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(0),
+        &mut back,
+    );
     data_plane.transmit(region, tails, &probe_frame(station_mac_address))
 }
 
@@ -250,7 +256,7 @@ mod tests {
     use crate::{
         Hardware, RECEIVE_DESCRIPTOR_WORD_3_FIRST_DESCRIPTOR,
         RECEIVE_DESCRIPTOR_WORD_3_LAST_DESCRIPTOR, RECEIVE_ENTRIES,
-        TRANSMIT_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE,
+        TRANSMIT_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE, TRANSMIT_ENTRIES,
     };
 
     /// Whether the transmit descriptor was handed back to the CPU.
@@ -281,7 +287,7 @@ mod tests {
             network_interface_controller.break_loopback();
         }
         let id = Identity::read(&mut network_interface_controller);
-        controller::configure_at(
+        controller::configure_at::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -290,7 +296,7 @@ mod tests {
         )
         .unwrap();
         controller::start(&mut network_interface_controller, GIGABIT, true);
-        let mut data_plane = Rings::new();
+        let mut data_plane = Rings::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>::new();
         network_interface_controller
             .with(|r, t| prepare(&mut data_plane, r, t, STATION_MAC_ADDRESS))
             .unwrap();
@@ -404,7 +410,7 @@ mod tests {
         let mut network_interface_controller =
             NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
         let id = Identity::read(&mut network_interface_controller);
-        controller::configure_at(
+        controller::configure_at::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -413,7 +419,7 @@ mod tests {
         )
         .unwrap();
         controller::start(&mut network_interface_controller, GIGABIT, true);
-        let mut data_plane = Rings::new();
+        let mut data_plane = Rings::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>::new();
         network_interface_controller
             .with(|r, t| prepare(&mut data_plane, r, t, STATION_MAC_ADDRESS))
             .unwrap();
@@ -442,7 +448,7 @@ mod tests {
         let mut network_interface_controller =
             NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
         let id = Identity::read(&mut network_interface_controller);
-        controller::configure_at(
+        controller::configure_at::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -451,7 +457,7 @@ mod tests {
         )
         .unwrap();
         controller::start(&mut network_interface_controller, GIGABIT, true);
-        let mut data_plane = Rings::new();
+        let mut data_plane = Rings::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>::new();
         network_interface_controller
             .with(|r, t| prepare(&mut data_plane, r, t, STATION_MAC_ADDRESS))
             .unwrap();

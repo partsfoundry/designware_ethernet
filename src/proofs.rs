@@ -29,6 +29,55 @@ fn every_ring_offset_is_inside_the_region() {
     assert!(layout::transmit_buffer(i) + BUFFER_BYTES <= layout::DIRECT_MEMORY_ACCESS_REGION_BYTES);
 }
 
+/// Every offset of the layout of `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES` descriptors,
+/// for index `i`, lies inside its part of that layout's region.
+fn layout_offsets_are_inside_the_region<
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+>(
+    i: u16,
+) {
+    type Layout<const R: u16, const T: u16> = layout::RegionLayout<R, T>;
+    let region_bytes =
+        Layout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
+    let transmit_buffers = Layout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::TRANSMIT_BUFFERS;
+    assert!(
+        Layout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_descriptor(i)
+            + DESCRIPTOR_BYTES
+            <= layout::TRANSMIT_RING
+    );
+    assert!(
+        Layout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::transmit_descriptor(i)
+            + DESCRIPTOR_BYTES
+            <= layout::RECEIVE_BUFFERS
+    );
+    assert!(
+        Layout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(i) + BUFFER_BYTES
+            <= transmit_buffers
+    );
+    assert!(
+        Layout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::transmit_buffer(i) + BUFFER_BYTES
+            <= region_bytes
+    );
+    assert!(region_bytes <= 1 << 32);
+}
+
+/// Falsification: replayable `falsifications/proofs.every_ring_offset_is_inside_the_region_at_the_extreme_sizes.patch`
+/// **Every descriptor and buffer offset, for any index, lies inside the region at the sizes a
+/// caller may choose**: the smallest and largest rings, each beside the other and beside itself.
+///
+#[kani::proof]
+fn every_ring_offset_is_inside_the_region_at_the_extreme_sizes() {
+    let i: u16 = kani::any();
+    layout_offsets_are_inside_the_region::<2, 2>(i);
+    layout_offsets_are_inside_the_region::<2, { layout::MAXIMUM_RING_ENTRIES }>(i);
+    layout_offsets_are_inside_the_region::<{ layout::MAXIMUM_RING_ENTRIES }, 2>(i);
+    layout_offsets_are_inside_the_region::<
+        { layout::MAXIMUM_RING_ENTRIES },
+        { layout::MAXIMUM_RING_ENTRIES },
+    >(i);
+}
+
 /// Falsification: replayable `falsifications/proofs.a_link_is_decoded_only_from_what_the_registers_say.patch`
 /// **Whatever the physical layer device answers, the link decode returns a link only the registers justify.** All
 /// six registers are the device's, so each is every value. A link needs the status bit up and the

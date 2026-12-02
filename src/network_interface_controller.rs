@@ -10,9 +10,10 @@
 use crate::link::{Link, LinkSpeed};
 use crate::management_data_io::ClockRange;
 use crate::{
-    BUFFER_BYTES, DirectMemoryAccessRegion, Hardware, RECEIVE_ENTRIES, TRANSMIT_ENTRIES, layout,
-    registers,
+    BUFFER_BYTES, DirectMemoryAccessRegion, DirectMemoryAccessRegionBytes, Hardware,
+    RECEIVE_ENTRIES, TRANSMIT_ENTRIES, layout, registers,
 };
+use layout::RegionLayout;
 
 /// Why the controller was not brought up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -476,10 +477,17 @@ fn program_channel_bursts(hardware: &mut impl Hardware, bus: &BusConfiguration) 
     );
 }
 
-/// Both descriptor rings of the region at bus address `region`: base, length and tail, each
-/// pointing at an empty ring. Writing a ring's base sends its channel back to the ring's first
-/// descriptor when it next starts.
-pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64) {
+/// Both descriptor rings of the region at bus address `region`, of `RECEIVE_RING_ENTRIES` and
+/// `TRANSMIT_RING_ENTRIES` descriptors: base, length and tail, each pointing at an empty ring.
+/// Writing a ring's base sends its channel back to the ring's first descriptor when it next starts.
+pub(crate) fn program_descriptor_rings<
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+>(
+    hardware: &mut impl Hardware,
+    region: u64,
+) {
+    let () = RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::RINGS_FIT_THEIR_PAGES;
     let transmit_ring = region + layout::TRANSMIT_RING;
     let receive_ring = region + layout::RECEIVE_RING;
     hardware.write(
@@ -492,7 +500,7 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
     );
     hardware.write(
         registers::CHANNEL_TRANSMIT_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER,
-        u32::from(TRANSMIT_ENTRIES) - 1,
+        u32::from(TRANSMIT_RING_ENTRIES) - 1,
     );
     hardware.write(
         registers::CHANNEL_TRANSMIT_DESCRIPTOR_TAIL_POINTER_REGISTER,
@@ -508,7 +516,7 @@ pub(crate) fn program_descriptor_rings(hardware: &mut impl Hardware, region: u64
     );
     hardware.write(
         registers::CHANNEL_RECEIVE_DESCRIPTOR_RING_LENGTH_IN_DESCRIPTORS_REGISTER,
-        u32::from(RECEIVE_ENTRIES) - 1,
+        u32::from(RECEIVE_RING_ENTRIES) - 1,
     );
     hardware.write(
         registers::CHANNEL_RECEIVE_DESCRIPTOR_TAIL_POINTER_REGISTER,
@@ -563,7 +571,7 @@ pub fn configure(
     region: &impl DirectMemoryAccessRegion,
     station_mac_address: StationMacAddress,
 ) -> Result<(), Error> {
-    configure_at(
+    configure_at::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(
         hardware,
         id,
         bus,
@@ -572,9 +580,70 @@ pub fn configure(
     )
 }
 
-/// [`configure`] with the region given by its bus address, for the bring-up, which cannot hold
-/// the region beside the window.
-pub(crate) fn configure_at(
+/// **[`configure`] for rings of `RECEIVE_RING_ENTRIES` receive and `TRANSMIT_RING_ENTRIES`
+/// transmit descriptors**, the sizes of the
+/// [`DataPlane`](crate::DataPlane) that will start over `region`. Sizes outside the range
+/// [`RegionLayout`] accepts, or a layout larger than the region's
+/// [`DirectMemoryAccessRegionBytes::REGION_BYTES`], do not compile. This region holds only the
+/// default layout (with `RegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES` it compiles):
+///
+/// ```compile_fail
+/// use designware_ethernet_quality_of_service::{layout, network_interface_controller::*, *};
+/// use memory_address_kinds::VirtualDeviceAddress; struct Region; struct Zeroes;
+/// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
+/// unsafe impl DirectMemoryAccessRegionBytes for Region { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+/// unsafe impl DirectMemoryAccessRegion for Region {
+///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
+///     fn read_u64(&self, _: u64) -> u64 { 0 }
+///     fn write_u64(&mut self, _: u64, _: u64) {}
+///     fn read_bytes(&self, _: u64, out: &mut [u8]) { out.fill(0) }
+///     fn write_bytes(&mut self, _: u64, _: &[u8]) {}
+/// }
+/// impl Hardware for Zeroes { fn read(&mut self, _: u32) -> u32 { 0 } fn write(&mut self, _: u32, _: u32) {} fn delay_microseconds(&mut self, _: u64) {} }
+/// let (mut hardware, bus) = (Zeroes, BusConfiguration::new(16, 16));
+/// let (id, station) = (Identity::read(&mut hardware), StationMacAddress::new([2, 0, 0, 0, 0, 1]).unwrap());
+/// configure_with_ring_entries::<256, 64>(&mut hardware, &id, &bus, &Region, station).unwrap();
+/// ```
+///
+/// # Errors
+///
+/// [`Error::RegionOutOfReach`] when `region`'s bus address is past the controller's address
+/// width or the region, at this layout's size, straddles a 4 GiB boundary; no register is written
+/// then.
+pub fn configure_with_ring_entries<
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+>(
+    hardware: &mut impl Hardware,
+    id: &Identity,
+    bus: &BusConfiguration,
+    region: &(impl DirectMemoryAccessRegion + DirectMemoryAccessRegionBytes),
+    station_mac_address: StationMacAddress,
+) -> Result<(), Error> {
+    check_region_holds_layout::<_, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(region);
+    configure_at::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(
+        hardware,
+        id,
+        bus,
+        region.direct_memory_access_bus_address().get(),
+        station_mac_address,
+    )
+}
+
+/// The compile-time check that `region` holds the layout, for a region passed by reference.
+const fn check_region_holds_layout<
+    R: DirectMemoryAccessRegionBytes,
+    const RECEIVE_RING_ENTRIES: u16,
+    const TRANSMIT_RING_ENTRIES: u16,
+>(
+    _region: &R,
+) {
+    crate::data_plane::region_holds_layout::<R, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>();
+}
+
+/// [`configure_with_ring_entries`] with the region given by its bus address, for the bring-up,
+/// which cannot hold the region beside the window.
+pub(crate) fn configure_at<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(
     hardware: &mut impl Hardware,
     id: &Identity,
     bus: &BusConfiguration,
@@ -583,7 +652,7 @@ pub(crate) fn configure_at(
 ) -> Result<(), Error> {
     if !is_region_in_reach(
         region_physical_address,
-        layout::DIRECT_MEMORY_ACCESS_REGION_BYTES,
+        RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES,
         id.direct_memory_access_physical_address_bits(),
     ) {
         return Err(Error::RegionOutOfReach {
@@ -594,7 +663,10 @@ pub(crate) fn configure_at(
 
     program_system_bus_mode(hardware, id, bus);
     program_channel_bursts(hardware, bus);
-    program_descriptor_rings(hardware, region_physical_address);
+    program_descriptor_rings::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(
+        hardware,
+        region_physical_address,
+    );
 
     let receive_mode = receive_queue_mode(
         hardware.read(registers::RECEIVE_QUEUE_0_OPERATION_MODE_REGISTER),
@@ -950,7 +1022,7 @@ mod tests {
         let mut network_interface_controller =
             NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
         let id = Identity::read(&mut network_interface_controller);
-        configure_at(
+        configure_at::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -1112,7 +1184,7 @@ mod tests {
         let mut network_interface_controller =
             NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
         let id = Identity::read(&mut network_interface_controller);
-        configure_at(
+        configure_at::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(
             &mut network_interface_controller,
             &id,
             &BUS_CONFIGURATION,
@@ -1217,7 +1289,14 @@ mod tests {
 
     fn configured(fill: u32, id: &Identity, bus: &BusConfiguration, region: u64) -> Seeded {
         let mut hardware = Seeded::new(fill);
-        configure_at(&mut hardware, id, bus, region, STATION_MAC_ADDRESS).unwrap();
+        configure_at::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>(
+            &mut hardware,
+            id,
+            bus,
+            region,
+            STATION_MAC_ADDRESS,
+        )
+        .unwrap();
         hardware
     }
 

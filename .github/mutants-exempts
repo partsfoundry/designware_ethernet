@@ -16,7 +16,7 @@ src/cache_coherence.rs:47 # the set bit 0x40 and the counter masked to 0x3f shar
 src/data_plane.rs:237 # the high word shifted past bit 31 and a 32-bit low word share no bit
 src/data_plane.rs:388 # stop_channels has just written this start bit clear, so the read value and the bit share no bit
 src/data_plane.rs:393 # stop_channels has just written this start bit clear, so the read value and the bit share no bit
-src/data_plane.rs:613 # the layout functions reduce the index modulo the ring, so the sum and its remainder name the same entry
+src/data_plane.rs:749 # the layout functions reduce the index modulo the ring, so the sum and its remainder name the same entry
 src/descriptor.rs:117 # share no bit (asserted beside it, RECEIVE_DESCRIPTOR_SET_BITS_DO_NOT_OVERLAP)
 src/descriptor.rs:118 # share no bit (asserted beside it, RECEIVE_DESCRIPTOR_SET_BITS_DO_NOT_OVERLAP)
 src/descriptor.rs:146 # share no bit (asserted beside it, TRANSMIT_DESCRIPTOR_BITS_DO_NOT_OVERLAP)

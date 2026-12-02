@@ -96,7 +96,8 @@ mod descriptor;
 mod hardware;
 
 pub use data_plane::{
-    DataPlane, DirectMemoryAccessRegion, StartError, StopError, Tails, TransmitError,
+    DataPlane, DirectMemoryAccessRegion, DirectMemoryAccessRegionBytes, StartError, StopError,
+    Tails, TransmitError,
 };
 use descriptor::*;
 pub use descriptor::{

@@ -201,7 +201,7 @@ impl Tails for NoTails {
 fn an_error_frame_storm_ends_one_receive_call_at_its_budget() {
     let entries = usize::from(RECEIVE_ENTRIES);
     let mut storm = ErrorFrameStorm::new(4 * entries);
-    let mut rings = data_plane::Rings::new();
+    let mut rings = data_plane::Rings::<RECEIVE_ENTRIES, TRANSMIT_ENTRIES>::new();
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
     assert_eq!(rings.receive(&mut storm, &mut NoTails, &mut out), None);
     assert_eq!(rings.dropped, u32::from(RECEIVE_ENTRIES));
@@ -998,4 +998,124 @@ fn the_bring_up_error_returns_what_it_wraps_from_source() {
         .source()
         .is_none()
     );
+}
+
+/// A data plane of `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES` descriptors over the
+/// simulated controller, configured and started for those sizes.
+fn started_with<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(
+    network_interface_controller: &mut NetworkInterfaceController,
+) -> DataPlane<simulator::Cpu, simulator::Channel, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES> {
+    network_interface_controller
+        .program_rings_of_and_start::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>();
+    let mut data_plane = DataPlane::with_ring_entries(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    data_plane.start().unwrap();
+    data_plane
+}
+
+/// Rings of eight and four descriptors hand the device seven buffers, hold three frames to send,
+/// and carry frames in order through more than one lap of each.
+#[test]
+fn rings_of_other_sizes_receive_and_transmit_through_more_than_one_lap() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    let mut data_plane = started_with::<8, 4>(&mut network_interface_controller);
+    assert_eq!(network_interface_controller.receive_available(), 7);
+    assert_eq!(
+        network_interface_controller.receive_tail(),
+        (PHYSICAL_ADDRESS + layout::RegionLayout::<8, 4>::receive_descriptor(7)) as u32
+    );
+    let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
+    for k in 0..24 {
+        let f = frame(60 + k, k as u8);
+        assert!(network_interface_controller.wire_in(&f), "frame {k}");
+        let n = data_plane.receive(&mut out).unwrap();
+        assert_eq!(&out[..n], &f[..]);
+    }
+    let mut sent = Vec::new();
+    for k in 0..3 {
+        let f = frame(60, k);
+        data_plane.transmit(&f).unwrap();
+        sent.push(f);
+    }
+    assert_eq!(data_plane.transmit(&frame(60, 9)), Err(TransmitError::Full));
+    network_interface_controller.step();
+    for k in 3..12 {
+        let f = frame(42 + usize::from(k), k);
+        data_plane.transmit(&f).unwrap();
+        sent.push(f);
+        network_interface_controller.step();
+    }
+    assert_eq!(network_interface_controller.wire_out(), sent);
+}
+
+/// The largest receive ring beside the smallest transmit ring: 255 buffers posted, one frame in
+/// flight at a time.
+#[test]
+fn the_largest_receive_ring_and_the_smallest_transmit_ring_start_and_run() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    let mut data_plane =
+        started_with::<{ layout::MAXIMUM_RING_ENTRIES }, 2>(&mut network_interface_controller);
+    assert_eq!(network_interface_controller.receive_available(), 255);
+    data_plane.transmit(&frame(60, 1)).unwrap();
+    assert!(!data_plane.can_transmit());
+    network_interface_controller.step();
+    data_plane.transmit(&frame(60, 2)).unwrap();
+    network_interface_controller.step();
+    assert_eq!(network_interface_controller.wire_out().len(), 2);
+}
+
+/// A controller configured for the default rings refuses a data plane of other sizes, and one
+/// configured for other sizes refuses the default data plane: each ring length is checked.
+#[test]
+fn a_start_over_rings_of_another_size_is_refused() {
+    let mut network_interface_controller =
+        NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
+    network_interface_controller.program_rings_and_start();
+    let mut receive_differs = DataPlane::<_, _, 8, { TRANSMIT_ENTRIES }>::with_ring_entries(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(receive_differs.start(), Err(StartError::RingsElsewhere));
+    drop(receive_differs);
+    let mut transmit_differs = DataPlane::<_, _, { RECEIVE_ENTRIES }, 4>::with_ring_entries(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(transmit_differs.start(), Err(StartError::RingsElsewhere));
+    drop(transmit_differs);
+    network_interface_controller.program_rings_of_and_start::<8, 4>();
+    let mut default = DataPlane::new(
+        network_interface_controller.region(),
+        network_interface_controller.channel(),
+    );
+    assert_eq!(default.start(), Err(StartError::RingsElsewhere));
+}
+
+/// **Another layout's offsets**: the rings keep their pages, and the buffers follow them at the
+/// chosen counts.
+#[test]
+fn another_layout_keeps_the_ring_pages_and_sizes_the_buffers() {
+    type Small = layout::RegionLayout<8, 4>;
+    assert_eq!(Small::TRANSMIT_BUFFERS, 0x6000);
+    assert_eq!(Small::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x8000);
+    assert_eq!(Small::DIRECT_MEMORY_ACCESS_REGION_PAGES, 8);
+    assert_eq!(Small::receive_descriptor(9), 0x10, "reduced mod the ring");
+    assert_eq!(
+        Small::transmit_descriptor(5),
+        0x1010,
+        "reduced mod the ring"
+    );
+    assert_eq!(Small::receive_buffer(9), 0x2800, "reduced mod the ring");
+    assert_eq!(Small::transmit_buffer(5), 0x6800, "reduced mod the ring");
+    type Odd = layout::RegionLayout<3, 3>;
+    assert_eq!(Odd::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x5000);
+    assert_eq!(Odd::DIRECT_MEMORY_ACCESS_REGION_PAGES, 5);
+    type Uneven = layout::RegionLayout<2, 3>;
+    assert_eq!(Uneven::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x4800);
+    assert_eq!(Uneven::DIRECT_MEMORY_ACCESS_REGION_PAGES, 5, "rounded up");
+    assert_eq!(layout::MAXIMUM_RING_ENTRIES, 256);
 }
