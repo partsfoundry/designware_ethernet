@@ -2,8 +2,9 @@
 //! driver writes or reads.
 //!
 //! Transcribed from OpenBSD's `sys/dev/ic/dwqereg.h` (revision of 2026-07-31, commit
-//! `59ec3ab4d107`, ISC license, notice in the crate root), with `MAC_CONFIGURATION_LOOPBACK_MODE` and the
-//! receive buffer size field from ST's RM0433 (revision 9, section 58.11), which documents this controller. The media
+//! `59ec3ab4d107`, ISC license, notice in the crate root), with the receive buffer size field from
+//! NetBSD's and FreeBSD's register headers and `MAC_CONFIGURATION_LOOPBACK_MODE` from the `STM32H7`
+//! reference manual (RM0433, revision 9, section 58.11), which documents one instance of it. The media
 //! access control (MAC) and transaction layer are page `0x0000`; page `0x1000` holds the DMA channel's tail pointers beside its ring
 //! bases and the controller's software reset, and there is no input-output memory management unit (IOMMU), so a process given that page
 //! can repoint a ring and reset the MAC.
@@ -34,7 +35,7 @@ pub(crate) const MAC_CONFIGURATION_TRANSMITTER_ENABLE: u32 = 1 << 1;
 #[doc(alias = "GMAC_MAC_CONF_DCRS")]
 #[doc(alias = "MAC_CONF_DCRS")]
 pub(crate) const MAC_CONFIGURATION_DISABLE_CARRIER_SENSE_DURING_TRANSMISSION: u32 = 1 << 9;
-/// **Loopback mode** (`LM`, bit 12 of `ETH_MACCR`, ST RM0433 revision 9, section 58.11.4): the MAC
+/// **Loopback mode** (`LM`, bit 12 of `ETH_MACCR`, RM0433 revision 9, section 58.11.4): the MAC
 /// returns what it transmits to its own receive path. The coherence probe uses it so the
 /// measurement does not depend on a cable or a link partner. The manual notes the receive clock
 /// input is still required, since the transmit clock is not looped back internally. No BSD
@@ -348,17 +349,17 @@ pub(crate) const CHANNEL_RECEIVE_CONTROL_REGISTER: u32 = 0x1108;
 #[doc(alias = "start receive")]
 #[doc(alias = "GMAC_CHAN_RX_CONTROL_SR")]
 pub(crate) const CHANNEL_RECEIVE_CONTROL_START_RECEIVE: u32 = 1 << 0;
-/// **Receive buffer size shift** (`RBSZ[13:0]`, bits 14:1 of `ETH_DMACRXCR`, ST RM0433 revision 9,
-/// section 58.11.2): the field holds bytes, a multiple of 4. OpenBSD never writes it and relies on
-/// the reset value; this driver writes it because a field nobody wrote is a fact about whoever
-/// ran last.
+/// **Receive buffer size shift** (NetBSD's and FreeBSD's `GMAC_DMA_CHAN0_RX_CONTROL_RBSZ_SHIFT`;
+/// bits 14:1 of `ETH_DMACRXCR`, RM0433 section 58.11.2): bytes, a multiple of 4. OpenBSD never
+/// writes it and relies on the reset value; this driver writes it, as NetBSD's `dwc_eqos.c` and
+/// FreeBSD's `if_eqos.c` do, because a field nobody wrote is a fact about whoever ran last.
 #[doc(alias = "receive buffer size shift")]
-#[doc(alias = "EQOS_DMA_CH0_RX_CONTROL_RBSZ_SHIFT")]
+#[doc(alias = "GMAC_DMA_CHAN0_RX_CONTROL_RBSZ_SHIFT")]
 pub(crate) const CHANNEL_RECEIVE_CONTROL_BUFFER_SIZE_SHIFT: u32 = 1;
-/// **Receive buffer size mask** (`RBSZ[13:0]`, RM0433; U-Boot spells it
-/// `EQOS_DMA_CH0_RX_CONTROL_RBSZ_MASK`), applied after the shift.
+/// **Receive buffer size mask** (NetBSD's and FreeBSD's `GMAC_DMA_CHAN0_RX_CONTROL_RBSZ_MASK`,
+/// `RBSZ[13:0]` in RM0433), applied after the shift.
 #[doc(alias = "receive buffer size mask")]
-#[doc(alias = "EQOS_DMA_CH0_RX_CONTROL_RBSZ_MASK")]
+#[doc(alias = "GMAC_DMA_CHAN0_RX_CONTROL_RBSZ_MASK")]
 pub(crate) const CHANNEL_RECEIVE_CONTROL_BUFFER_SIZE_BYTES_MASK: u32 = 0x3fff;
 /// **Receive programmable burst length shift** (`GMAC_CHAN_RX_CONTROL_RPBL_SHIFT`, `dwqereg.h`).
 #[doc(alias = "receive programmable burst length shift")]

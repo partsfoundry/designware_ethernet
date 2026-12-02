@@ -105,8 +105,8 @@ pub unsafe trait DirectMemoryAccessRegionBytes {
 /// for: on `x86_64` a compiler fence (`core::sync::atomic::compiler_fence`) is enough, since the
 /// processor keeps stores in order and loads in order; on `aarch64` it is `dmb osh` (the Arm
 /// Architecture Reference Manual's `dmb oshst` and `dmb oshld` are its store and load halves); on
-/// `riscv64`, the JH7110's architecture, it is `fence iorw, iorw` (the unprivileged ISA's narrower
-/// sets order a store before a register write with `fence w, o` and two loads with `fence r, r`).
+/// `riscv64`, the JH7110's architecture, it is `fence iorw, iorw` (its narrower fences order a
+/// store before a register write with `fence w, o` and two loads with `fence r, r`).
 pub trait Tails {
     /// Write the receive tail pointer's low 32 bits
     /// ([`registers::CHANNEL_RECEIVE_DESCRIPTOR_TAIL_POINTER_REGISTER`]), as one volatile 32-bit

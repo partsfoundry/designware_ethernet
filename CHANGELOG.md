@@ -5,11 +5,13 @@ sentence beside it.
 
 ## 0.1.0-pre.3
 
-- Every value is now sourced from BSD drivers or vendor manuals, with no other kernel as the
-  model. The MAC loopback bit and the receive buffer size field cite ST's RM0433, the
+- The crate cites BSD drivers or vendor manuals for its values, with no other kernel as the
+  model. The media access control (MAC) loopback bit cites the `STM32H7` reference manual
+  (RM0433), the receive buffer size field NetBSD's and FreeBSD's register headers, the
   `YT8531`'s identifier its datasheet, and the receive clock enable bit NetBSD's `mcommphy.c`.
-  No value changed. The crate-private sleep bit is renamed `SLEEP_CONTROL_1_SLEEP_MODE_ENABLE`
-  after the datasheet's sleep mode.
+  No value changed. The sleep bit and the clock
+  range dividers for codes 6 and 7 have no BSD or manual source and say so. The crate-private
+  sleep bit takes the name `SLEEP_CONTROL_1_SLEEP_MODE_ENABLE`.
 - The caller chooses the ring sizes. `DataPlane` takes two const parameters,
   `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES`, defaulting to `RECEIVE_ENTRIES` (64) and
   `TRANSMIT_ENTRIES` (16), so `DataPlane<R, C>` and every existing item keep their meaning.

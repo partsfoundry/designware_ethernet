@@ -50,7 +50,7 @@ pub const MOTORCOMM_EXTENDED_CLOCK_GATING_REGISTER: u16 = 0x000c;
 /// **Clock gating register, receive clock enable** (`YT8521_RX_CLK_EN`, NetBSD `mcommphy.c`). Clear
 /// it to keep the receive clock running with no cable. Cleared here unconditionally, because the
 /// controller's software reset does not complete without every clock from the physical layer
-/// device (ST's RM0433, revision 9, `SWR` in `ETH_DMAMR`: all of its input clocks must be present),
+/// device (RM0433, revision 9, `SWR` in `ETH_DMAMR`: all of its input clocks must be present),
 /// and a board booted with its cable out must still reset cleanly rather than refuse. NetBSD
 /// defines the bit and does not write it.
 #[doc(alias = "receive clock enable")]
@@ -63,10 +63,10 @@ pub(crate) const CLOCK_GATING_RECEIVE_CLOCK_ENABLE: u16 = 1 << 12;
 #[doc(alias = "YT8511_EXT_SLEEP_CTRL")]
 #[doc(alias = "PHY_SLEEP_CONTROL1_REG")]
 pub const MOTORCOMM_EXTENDED_SLEEP_CONTROL_1_REGISTER: u16 = 0x0027;
-/// **Sleep control 1, sleep mode enable** (bit 15). Clear it to stop the physical layer device
-/// entering the datasheet's link down power saving (section 4.17: after 40 seconds with no signal
-/// it disables almost every circuit), which also stops its clocks. This driver clears it for
-/// [`CLOCK_GATING_RECEIVE_CLOCK_ENABLE`]'s reason. The cost is the physical layer device's idle power with no cable.
+/// **Sleep control 1, sleep mode enable** (bit 15), unsourced: no BSD source names it, and the
+/// datasheet's link down power saving (section 4.17: after 40 seconds with no signal it disables
+/// almost every circuit, clocks included) names no register. Clearing it keeps the clocks for
+/// [`CLOCK_GATING_RECEIVE_CLOCK_ENABLE`]'s reason, at the cost of idle power with no cable.
 #[doc(alias = "sleep mode enable")]
 #[doc(alias = "link down power saving")]
 pub(crate) const SLEEP_CONTROL_1_SLEEP_MODE_ENABLE: u16 = 1 << 15;
