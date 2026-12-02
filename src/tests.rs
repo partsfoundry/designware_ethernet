@@ -634,10 +634,6 @@ fn dropping_a_started_data_plane_stops_the_device_before_releasing_the_region() 
 /// A channel that never reports itself stopped makes the drop leak the region rather than
 /// release memory the device may still write.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "leaks the region on purpose, which Miri reports as a leak"
-)]
 fn a_device_that_does_not_stop_makes_the_drop_leak_the_region() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
@@ -645,6 +641,8 @@ fn a_device_that_does_not_stop_makes_the_drop_leak_the_region() {
     network_interface_controller.ignore_stops();
     drop(data_plane);
     assert_eq!(network_interface_controller.region_handles(), 2);
+    #[cfg(miri)]
+    network_interface_controller.release_leaked_handles(1, 1);
 }
 
 /// `stop` hands the region and the channel back with both channels stopped and the rings empty.
@@ -675,10 +673,6 @@ fn stop_returns_the_region_and_channel_with_the_device_stopped() {
 /// A `stop` that cannot stop the device gives the registers back in a `StopError` and leaks the
 /// region, which the device may still write: its handle is never released.
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "leaks the region on purpose, which Miri reports as a leak"
-)]
 fn a_stop_that_times_out_gives_the_registers_back_and_leaks_the_region() {
     let mut network_interface_controller =
         NetworkInterfaceController::new(PHYSICAL_ADDRESS, Memory::coherent(PHYSICAL_ADDRESS));
@@ -700,6 +694,9 @@ fn a_stop_that_times_out_gives_the_registers_back_and_leaks_the_region() {
             & registers::CHANNEL_RECEIVE_CONTROL_START_RECEIVE,
         0
     );
+    drop(registers);
+    #[cfg(miri)]
+    network_interface_controller.release_leaked_handles(1, 0);
 }
 
 /// `StopError` is an error for a register type that is neither `Debug` nor `Clone`.
@@ -765,7 +762,7 @@ fn a_start_on_a_device_that_will_not_stop_is_refused_and_the_region_is_kept() {
     drop(data_plane);
     assert_eq!(network_interface_controller.region_handles(), 2);
     #[cfg(miri)]
-    network_interface_controller.release_what_a_failed_stop_leaked();
+    network_interface_controller.release_leaked_handles(1, 1);
 }
 
 /// A data plane that never started gives its parts straight back and its drop writes nothing.
@@ -806,7 +803,7 @@ fn a_start_on_channels_never_started_does_not_wait_for_them_to_stop() {
     );
     drop(data_plane);
     #[cfg(miri)]
-    network_interface_controller.release_what_a_failed_stop_leaked();
+    network_interface_controller.release_leaked_handles(1, 1);
 }
 
 /// A channel that takes a few looks to report itself stopped is waited for, not refused.
@@ -858,7 +855,7 @@ fn a_channel_restarted_after_a_failed_stop_is_still_awaited() {
     assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
     drop(data_plane);
     #[cfg(miri)]
-    network_interface_controller.release_what_a_failed_stop_leaked();
+    network_interface_controller.release_leaked_handles(1, 1);
 }
 
 /// Ring registers that differ from the region only in their high words still name other
@@ -902,7 +899,7 @@ fn a_receive_channel_that_will_not_stop_refuses_the_start_alone() {
     assert_eq!(data_plane.start(), Err(StartError::DidNotStop));
     drop(data_plane);
     #[cfg(miri)]
-    network_interface_controller.release_what_a_failed_stop_leaked();
+    network_interface_controller.release_leaked_handles(1, 1);
 }
 
 /// Every error message of the crate, each in lower case with no closing period, and none repeated,

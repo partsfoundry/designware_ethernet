@@ -635,20 +635,24 @@ impl NetworkInterfaceController {
     pub(crate) fn region_handles(&self) -> usize {
         Rc::strong_count(&self.memory)
     }
-    /// Take back the handles a data plane leaked on purpose when a stop failed, so that Miri's
-    /// leak check sees a test that exercises that path as finished with them. Call it only once
-    /// every other handle is dropped: what remains beyond the controller's own is then exactly what
-    /// was leaked, and nothing will ever use it again.
+    /// Take back the handles that a data plane leaked on purpose when a stop failed, so that
+    /// Miri's leak check sees a test that exercises that path as finished with them. `regions` and
+    /// `channels` are how many handles on the region and on the register page are leaked and
+    /// never to be used again; the function checks that exactly that many exist beyond the
+    /// controller's own, so a handle still in use is refused with a panic, not freed.
     #[cfg(miri)]
     #[allow(unsafe_code)]
-    pub(crate) fn release_what_a_failed_stop_leaked(&self) {
+    pub(crate) fn release_leaked_handles(&self, regions: usize, channels: usize) {
+        assert_eq!(Rc::strong_count(&self.memory), 1 + regions);
+        assert_eq!(Rc::strong_count(&self.shared), 1 + channels);
         // SAFETY: each pointer comes from an `Rc` this controller holds, and each decrement
-        // undoes one count that a forgotten handle took and can never give back.
+        // undoes one count that a forgotten handle took and can never give back. The checks
+        // above leave the controller's own count in place, so nothing is freed here.
         unsafe {
-            while Rc::strong_count(&self.memory) > 1 {
+            for _ in 0..regions {
                 Rc::decrement_strong_count(Rc::as_ptr(&self.memory));
             }
-            while Rc::strong_count(&self.shared) > 1 {
+            for _ in 0..channels {
                 Rc::decrement_strong_count(Rc::as_ptr(&self.shared));
             }
         }
@@ -932,8 +936,9 @@ impl NetworkInterfaceController {
     /// What the simulated clock advances for a delay of `microseconds`. Under Miri a delay of one
     /// microsecond advances it by 100, as a coarse clock does (see [`crate::bring_up::Port`]): a
     /// wait that polls once a microsecond for a tenth of a second costs a thousand looks, not a
-    /// hundred thousand, which Miri takes most of an hour to interpret. Every wait still ends on
-    /// the same bound, and an elapsed time still divides evenly by the step.
+    /// hundred thousand, which Miri takes most of an hour to interpret. The probe wait still ends on
+    /// the same bound and its elapsed time still divides evenly by the step; the transmit flush
+    /// wait counts its calls, so it takes 100 times the simulated time and saves nothing.
     #[cfg(miri)]
     fn elapsed_by_delay(microseconds: u64) -> u64 {
         if microseconds <= 1 { 100 } else { microseconds }
