@@ -56,10 +56,10 @@ sentence beside it.
   them back. The data plane's documentation has a "Dropping and leaking" section.
 - Breaking: `DirectMemoryAccessRegion` is an `unsafe trait` whose implementer reports the bus
   address the device sees the region at (`direct_memory_access_bus_address`). Its `# Safety`
-  section lists what the implementer promises: the device sees the memory at that address; the
-  memory is valid for the region's length, reached by nothing but the trait and the controller's
-  direct memory access (DMA), and mapped while the value lives; and every method is a volatile
-  access. That `unsafe impl`, and the one of `DirectMemoryAccessRegionBytes` for ring sizes the
+  section lists what the implementer promises: the device sees the memory at that address, and
+  the memory is valid for the region's length and mapped while the value lives. Nothing but the
+  trait and the controller's direct memory access (DMA) reaches the memory, and every method is a
+  volatile access. That `unsafe impl`, and the one of `DirectMemoryAccessRegionBytes` for ring sizes the
   caller chooses, is all the `unsafe` a caller writes; every call into the crate is safe. Before, a
   caller passed the bus address beside the region, and a wrong one let the device write memory the
   caller had not offered.
