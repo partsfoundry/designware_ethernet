@@ -21,7 +21,7 @@ use crate::network_interface_controller::{
     self as controller, BusConfiguration, Identity, StationMacAddress,
 };
 use crate::{
-    DirectMemoryAccessRegion, DirectMemoryAccessRegionBytes, Hardware, RECEIVE_ENTRIES,
+    DirectMemoryAccessRegion, Hardware, RECEIVE_ENTRIES, SizedDirectMemoryAccessRegion,
     TRANSMIT_ENTRIES, Tails, layout, management_data_io, registers,
 };
 
@@ -302,15 +302,15 @@ pub fn bring_up_with_motorcomm_yt8531(
 /// `TRANSMIT_RING_ENTRIES` transmit descriptors**, the sizes of the
 /// [`DataPlane`](crate::DataPlane) that will start over the port's region. The probe and the
 /// rings it leaves programmed both use the region at that layout's size. Sizes outside the range
-/// [`RegionLayout`](crate::layout::RegionLayout) accepts, or a layout larger than the region's
-/// [`DirectMemoryAccessRegionBytes::REGION_BYTES`], do not compile; the port states it for every
+/// [`DirectMemoryAccessRegionLayout`](crate::layout::DirectMemoryAccessRegionLayout) accepts, or a layout larger than the region's
+/// [`SizedDirectMemoryAccessRegion::REGION_BYTES`], do not compile; the port states it for every
 /// region it lends. This port's region holds only the default layout:
 ///
 /// ```compile_fail
 /// use designware_ethernet_quality_of_service::{bring_up::*, layout, *};
 /// use memory_address_kinds::VirtualDeviceAddress; struct Board;
 /// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
-/// unsafe impl DirectMemoryAccessRegionBytes for Board { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+/// unsafe impl SizedDirectMemoryAccessRegion for Board { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
 /// unsafe impl DirectMemoryAccessRegion for Board {
 ///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
 ///     fn read_u64(&self, _: u64) -> u64 { 0 }
@@ -339,7 +339,7 @@ pub fn bring_up_with_motorcomm_yt8531_and_ring_entries<
     const RECEIVE_RING_ENTRIES: u16,
     const TRANSMIT_RING_ENTRIES: u16,
 >(
-    port: &mut (impl Port + DirectMemoryAccessRegionBytes),
+    port: &mut (impl Port + SizedDirectMemoryAccessRegion),
     inputs: &Inputs,
     account: &mut Account,
 ) -> Result<BroughtUp, Error> {
@@ -552,7 +552,7 @@ fn probe<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(
 /// The compile-time check that the port's regions hold the layout, for a port whose type the
 /// caller cannot name.
 const fn region_holds_layout_of<
-    R: DirectMemoryAccessRegionBytes,
+    R: SizedDirectMemoryAccessRegion,
     const RECEIVE_RING_ENTRIES: u16,
     const TRANSMIT_RING_ENTRIES: u16,
 >(
@@ -564,7 +564,7 @@ const fn region_holds_layout_of<
 /// Zero the region, at the layout's size. A stale descriptor from the probe, or a previous wiring,
 /// would otherwise read as a received frame.
 fn zero<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>(port: &mut impl Port) {
-    let bytes = layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
+    let bytes = layout::DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
     port.with_region(|r, _| {
         for offset in (0..bytes).step_by(8) {
             r.write_u64(offset, 0);
@@ -876,7 +876,7 @@ mod tests {
     /// that layout and not past it, and leaves a data plane of the same sizes able to start.
     #[test]
     fn a_bring_up_for_other_ring_sizes_programs_them_and_zeroes_that_layout() {
-        type Larger = layout::RegionLayout<128, 32>;
+        type Larger = layout::DirectMemoryAccessRegionLayout<128, 32>;
         let mut p = port(Memory::coherent(REGION), Some(GIGABIT));
         let last = Larger::DIRECT_MEMORY_ACCESS_REGION_BYTES - 8;
         p.with(|r, _| {

@@ -37,7 +37,7 @@ fn layout_offsets_are_inside_the_region<
 >(
     i: u16,
 ) {
-    type Layout<const R: u16, const T: u16> = layout::RegionLayout<R, T>;
+    type Layout<const R: u16, const T: u16> = layout::DirectMemoryAccessRegionLayout<R, T>;
     let region_bytes =
         Layout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
     let transmit_buffers = Layout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::TRANSMIT_BUFFERS;

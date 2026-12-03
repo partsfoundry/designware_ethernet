@@ -1033,7 +1033,8 @@ fn rings_of_other_sizes_receive_and_transmit_through_more_than_one_lap() {
     assert_eq!(network_interface_controller.receive_available(), 7);
     assert_eq!(
         network_interface_controller.receive_tail(),
-        (PHYSICAL_ADDRESS + layout::RegionLayout::<8, 4>::receive_descriptor(7)) as u32
+        (PHYSICAL_ADDRESS + layout::DirectMemoryAccessRegionLayout::<8, 4>::receive_descriptor(7))
+            as u32
     );
     let mut out = vec![0u8; MAXIMUM_FRAME_BYTES];
     for k in 0..24 {
@@ -1107,7 +1108,7 @@ fn a_start_over_rings_of_another_size_is_refused() {
 /// chosen counts.
 #[test]
 fn another_layout_keeps_the_ring_pages_and_sizes_the_buffers() {
-    type Small = layout::RegionLayout<8, 4>;
+    type Small = layout::DirectMemoryAccessRegionLayout<8, 4>;
     assert_eq!(Small::TRANSMIT_BUFFERS, 0x6000);
     assert_eq!(Small::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x8000);
     assert_eq!(Small::DIRECT_MEMORY_ACCESS_REGION_PAGES, 8);
@@ -1119,10 +1120,10 @@ fn another_layout_keeps_the_ring_pages_and_sizes_the_buffers() {
     );
     assert_eq!(Small::receive_buffer(9), 0x2800, "reduced mod the ring");
     assert_eq!(Small::transmit_buffer(5), 0x6800, "reduced mod the ring");
-    type Odd = layout::RegionLayout<3, 3>;
+    type Odd = layout::DirectMemoryAccessRegionLayout<3, 3>;
     assert_eq!(Odd::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x5000);
     assert_eq!(Odd::DIRECT_MEMORY_ACCESS_REGION_PAGES, 5);
-    type Uneven = layout::RegionLayout<2, 3>;
+    type Uneven = layout::DirectMemoryAccessRegionLayout<2, 3>;
     assert_eq!(Uneven::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x4800);
     assert_eq!(Uneven::DIRECT_MEMORY_ACCESS_REGION_PAGES, 5, "rounded up");
     assert_eq!(layout::MAXIMUM_RING_ENTRIES, 256);
