@@ -18,9 +18,9 @@ use crate::management_data_io::{self, ManagementDataIo};
 use crate::motorcomm_physical_layer_device::{PadDriveStrength, Settings, SettingsSource};
 use crate::network_interface_controller::{self as controller, BusConfiguration, Identity};
 use crate::{
-    DirectMemoryAccessRegion, DirectMemoryAccessRegionBytes, Hardware,
-    RECEIVE_DESCRIPTOR_WORD_3_ERROR_SUMMARY, RECEIVE_DESCRIPTOR_WORD_3_FIRST_DESCRIPTOR,
-    RECEIVE_DESCRIPTOR_WORD_3_LAST_DESCRIPTOR, RECEIVE_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE,
+    DirectMemoryAccessRegion, Hardware, RECEIVE_DESCRIPTOR_WORD_3_ERROR_SUMMARY,
+    RECEIVE_DESCRIPTOR_WORD_3_FIRST_DESCRIPTOR, RECEIVE_DESCRIPTOR_WORD_3_LAST_DESCRIPTOR,
+    RECEIVE_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE, SizedDirectMemoryAccessRegion,
     TRANSMIT_DESCRIPTOR_WORD_2_BUFFER_1_LENGTH_BYTES_MASK,
     TRANSMIT_DESCRIPTOR_WORD_2_INTERRUPT_ON_COMPLETION, TRANSMIT_DESCRIPTOR_WORD_3_OWNED_BY_DEVICE,
     Tails, layout, motorcomm_physical_layer_device, registers,
@@ -1033,9 +1033,9 @@ impl Hardware for NetworkInterfaceController {
 // SAFETY: the memory is `REGION_BYTES` long (see `Memory::new`), and the `DirectMemoryAccessRegion`
 // promises above hold for all of it.
 #[allow(unsafe_code)]
-unsafe impl DirectMemoryAccessRegionBytes for Cpu {
+unsafe impl SizedDirectMemoryAccessRegion for Cpu {
     /// Large enough for rings of any size, so one simulator serves every layout.
-    const REGION_BYTES: u64 = layout::RegionLayout::<
+    const REGION_BYTES: u64 = layout::DirectMemoryAccessRegionLayout::<
         { layout::MAXIMUM_RING_ENTRIES },
         { layout::MAXIMUM_RING_ENTRIES },
     >::DIRECT_MEMORY_ACCESS_REGION_BYTES;
@@ -1043,7 +1043,7 @@ unsafe impl DirectMemoryAccessRegionBytes for Cpu {
 
 // SAFETY: the one region this port lends is its `Cpu`, which holds `Cpu::REGION_BYTES`.
 #[allow(unsafe_code)]
-unsafe impl DirectMemoryAccessRegionBytes for NetworkInterfaceController {
+unsafe impl SizedDirectMemoryAccessRegion for NetworkInterfaceController {
     const REGION_BYTES: u64 = Cpu::REGION_BYTES;
 }
 

@@ -1,6 +1,6 @@
 //! **Where each region of the DMA block sits**: the rings and buffers, as offsets from its start.
 //!
-//! [`RegionLayout`](crate::layout::RegionLayout) places rings of any size the caller chooses, and the free items here are its
+//! [`DirectMemoryAccessRegionLayout`](crate::layout::DirectMemoryAccessRegionLayout) places rings of any size the caller chooses, and the free items here are its
 //! default, the sixty-four receive and sixteen transmit descriptors of [`RECEIVE_ENTRIES`] and
 //! [`TRANSMIT_ENTRIES`].
 
@@ -31,33 +31,33 @@ pub const MAXIMUM_RING_ENTRIES: u16 = (PAGE / DESCRIPTOR_BYTES) as u16;
 /// compile:
 ///
 /// ```compile_fail
-/// use designware_ethernet_quality_of_service::layout::RegionLayout;
-/// let _ = RegionLayout::<257, 16>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
+/// use designware_ethernet_quality_of_service::layout::DirectMemoryAccessRegionLayout;
+/// let _ = DirectMemoryAccessRegionLayout::<257, 16>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
 /// ```
 ///
 /// ```compile_fail
-/// use designware_ethernet_quality_of_service::layout::RegionLayout;
-/// let _ = RegionLayout::<64, 1>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
+/// use designware_ethernet_quality_of_service::layout::DirectMemoryAccessRegionLayout;
+/// let _ = DirectMemoryAccessRegionLayout::<64, 1>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
 /// ```
 ///
 /// ```compile_fail
-/// use designware_ethernet_quality_of_service::layout::RegionLayout;
-/// let _ = RegionLayout::<0, 16>::receive_descriptor(0);
+/// use designware_ethernet_quality_of_service::layout::DirectMemoryAccessRegionLayout;
+/// let _ = DirectMemoryAccessRegionLayout::<0, 16>::receive_descriptor(0);
 /// ```
 ///
 /// ```
-/// use designware_ethernet_quality_of_service::layout::{self, RegionLayout};
-/// assert_eq!(RegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x2_2000 + 256 * 2048);
-/// assert_eq!(<RegionLayout>::DIRECT_MEMORY_ACCESS_REGION_BYTES, layout::DIRECT_MEMORY_ACCESS_REGION_BYTES);
+/// use designware_ethernet_quality_of_service::layout::{self, DirectMemoryAccessRegionLayout};
+/// assert_eq!(DirectMemoryAccessRegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES, 0x2_2000 + 256 * 2048);
+/// assert_eq!(<DirectMemoryAccessRegionLayout>::DIRECT_MEMORY_ACCESS_REGION_BYTES, layout::DIRECT_MEMORY_ACCESS_REGION_BYTES);
 /// ```
 #[derive(Debug)]
-pub enum RegionLayout<
+pub enum DirectMemoryAccessRegionLayout<
     const RECEIVE_RING_ENTRIES: u16 = { RECEIVE_ENTRIES },
     const TRANSMIT_RING_ENTRIES: u16 = { TRANSMIT_ENTRIES },
 > {}
 
 impl<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>
-    RegionLayout<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>
+    DirectMemoryAccessRegionLayout<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>
 {
     /// The sizes are in range and the region fits below 4 GiB, which the 32-bit tail pointers
     /// need. Every item below reads it, so a layout of sizes out of range fails to compile
@@ -112,33 +112,33 @@ impl<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>
 }
 
 /// The first transmit buffer.
-pub(crate) const TRANSMIT_BUFFERS: u64 = <RegionLayout>::TRANSMIT_BUFFERS;
+pub(crate) const TRANSMIT_BUFFERS: u64 = <DirectMemoryAccessRegionLayout>::TRANSMIT_BUFFERS;
 /// The size in bytes of the `DirectMemoryAccessRegion` the controller reads and writes.
 pub const DIRECT_MEMORY_ACCESS_REGION_BYTES: u64 =
-    <RegionLayout>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
+    <DirectMemoryAccessRegionLayout>::DIRECT_MEMORY_ACCESS_REGION_BYTES;
 // The two sums pinned to their values: two pages of rings, then sixty-four 2 KiB receive buffers
 // and sixteen transmit. A region of another size is a change to the layout, made here on purpose.
 const _: () = assert!(TRANSMIT_BUFFERS == 0x22000);
 const _: () = assert!(DIRECT_MEMORY_ACCESS_REGION_BYTES == 0x2a000);
 /// The size in pages of the `DirectMemoryAccessRegion`.
 pub const DIRECT_MEMORY_ACCESS_REGION_PAGES: u64 =
-    <RegionLayout>::DIRECT_MEMORY_ACCESS_REGION_PAGES;
+    <DirectMemoryAccessRegionLayout>::DIRECT_MEMORY_ACCESS_REGION_PAGES;
 
 /// Receive buffer `index`'s offset. `index` is reduced modulo the ring so no input leaves the
 /// region.
 pub(crate) const fn receive_buffer(index: u16) -> u64 {
-    <RegionLayout>::receive_buffer(index)
+    <DirectMemoryAccessRegionLayout>::receive_buffer(index)
 }
 /// Transmit buffer `index`'s offset, reduced the same way.
 #[cfg(any(test, kani))]
 pub(crate) const fn transmit_buffer(index: u16) -> u64 {
-    <RegionLayout>::transmit_buffer(index)
+    <DirectMemoryAccessRegionLayout>::transmit_buffer(index)
 }
 /// Receive descriptor `index`'s offset.
 pub const fn receive_descriptor(index: u16) -> u64 {
-    <RegionLayout>::receive_descriptor(index)
+    <DirectMemoryAccessRegionLayout>::receive_descriptor(index)
 }
 /// Transmit descriptor `index`'s offset.
 pub const fn transmit_descriptor(index: u16) -> u64 {
-    <RegionLayout>::transmit_descriptor(index)
+    <DirectMemoryAccessRegionLayout>::transmit_descriptor(index)
 }

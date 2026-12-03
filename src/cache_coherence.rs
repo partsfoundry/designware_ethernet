@@ -77,7 +77,7 @@ pub(crate) fn prepare<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRI
     data_plane.post(region, tails);
     let poison = [POISON; PROBE_FRAME_BYTES + CRC_BYTES];
     region.write_bytes(
-        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(0),
+        layout::DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(0),
         &poison,
     );
     // A copy of the poison, so the read-back covers exactly the bytes poisoned: a second length
@@ -85,7 +85,7 @@ pub(crate) fn prepare<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRI
     // hide a short one.
     let mut back = poison;
     region.read_bytes(
-        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(0),
+        layout::DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(0),
         &mut back,
     );
     data_plane.transmit(region, tails, &probe_frame(station_mac_address))

@@ -3,6 +3,12 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
+## 0.1.0-pre.4
+
+- Breaking: two names say what they are. `layout::RegionLayout` is now
+  `layout::DirectMemoryAccessRegionLayout`, and `unsafe trait DirectMemoryAccessRegionBytes` is now
+  `SizedDirectMemoryAccessRegion`. Its `REGION_BYTES` keeps its name. Nothing else changed.
+
 ## 0.1.0-pre.3
 
 - The crate cites BSD drivers or vendor manuals for its values, with no other kernel as the

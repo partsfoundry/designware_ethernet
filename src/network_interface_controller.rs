@@ -10,10 +10,10 @@
 use crate::link::{Link, LinkSpeed};
 use crate::management_data_io::ClockRange;
 use crate::{
-    BUFFER_BYTES, DirectMemoryAccessRegion, DirectMemoryAccessRegionBytes, Hardware,
-    RECEIVE_ENTRIES, TRANSMIT_ENTRIES, layout, registers,
+    BUFFER_BYTES, DirectMemoryAccessRegion, Hardware, RECEIVE_ENTRIES,
+    SizedDirectMemoryAccessRegion, TRANSMIT_ENTRIES, layout, registers,
 };
-use layout::RegionLayout;
+use layout::DirectMemoryAccessRegionLayout;
 
 /// Why the controller was not brought up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -487,7 +487,7 @@ pub(crate) fn program_descriptor_rings<
     hardware: &mut impl Hardware,
     region: u64,
 ) {
-    let () = RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::RINGS_FIT_THEIR_PAGES;
+    let () = DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::RINGS_FIT_THEIR_PAGES;
     let transmit_ring = region + layout::TRANSMIT_RING;
     let receive_ring = region + layout::RECEIVE_RING;
     hardware.write(
@@ -583,15 +583,15 @@ pub fn configure(
 /// **[`configure`] for rings of `RECEIVE_RING_ENTRIES` receive and `TRANSMIT_RING_ENTRIES`
 /// transmit descriptors**, the sizes of the
 /// [`DataPlane`](crate::DataPlane) that will start over `region`. Sizes outside the range
-/// [`RegionLayout`] accepts, or a layout larger than the region's
-/// [`DirectMemoryAccessRegionBytes::REGION_BYTES`], do not compile. This region holds only the
-/// default layout (with `RegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES` it compiles):
+/// [`DirectMemoryAccessRegionLayout`] accepts, or a layout larger than the region's
+/// [`SizedDirectMemoryAccessRegion::REGION_BYTES`], do not compile. This region holds only the
+/// default layout (with `DirectMemoryAccessRegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES` it compiles):
 ///
 /// ```compile_fail
 /// use designware_ethernet_quality_of_service::{layout, network_interface_controller::*, *};
 /// use memory_address_kinds::VirtualDeviceAddress; struct Region; struct Zeroes;
 /// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
-/// unsafe impl DirectMemoryAccessRegionBytes for Region { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+/// unsafe impl SizedDirectMemoryAccessRegion for Region { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
 /// unsafe impl DirectMemoryAccessRegion for Region {
 ///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
 ///     fn read_u64(&self, _: u64) -> u64 { 0 }
@@ -617,7 +617,7 @@ pub fn configure_with_ring_entries<
     hardware: &mut impl Hardware,
     id: &Identity,
     bus: &BusConfiguration,
-    region: &(impl DirectMemoryAccessRegion + DirectMemoryAccessRegionBytes),
+    region: &(impl DirectMemoryAccessRegion + SizedDirectMemoryAccessRegion),
     station_mac_address: StationMacAddress,
 ) -> Result<(), Error> {
     check_region_holds_layout::<_, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>(region);
@@ -632,7 +632,7 @@ pub fn configure_with_ring_entries<
 
 /// The compile-time check that `region` holds the layout, for a region passed by reference.
 const fn check_region_holds_layout<
-    R: DirectMemoryAccessRegionBytes,
+    R: SizedDirectMemoryAccessRegion,
     const RECEIVE_RING_ENTRIES: u16,
     const TRANSMIT_RING_ENTRIES: u16,
 >(
@@ -652,7 +652,7 @@ pub(crate) fn configure_at<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_
 ) -> Result<(), Error> {
     if !is_region_in_reach(
         region_physical_address,
-        RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES,
+        DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES,
         id.direct_memory_access_physical_address_bits(),
     ) {
         return Err(Error::RegionOutOfReach {

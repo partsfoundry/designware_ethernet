@@ -16,7 +16,7 @@ use memory_address_kinds::VirtualDeviceAddress;
 ///
 /// What the crate guarantees: every offset is in bytes from the region's base, lies inside
 /// [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`], or inside the
-/// [`DirectMemoryAccessRegionBytes::REGION_BYTES`] of a region that states it (the Kani
+/// [`SizedDirectMemoryAccessRegion::REGION_BYTES`] of a region that states it (the Kani
 /// harnesses prove it), and is a multiple of 8 for the `u64` methods. A [`DataPlane`] stops the device's DMA before it gives the region
 /// up. What may be assumed: device DMA is coherent with the CPU's caches, so an implementation does
 /// no cache maintenance; [`cache_coherence`](crate::cache_coherence) measures it once per bring-up
@@ -67,7 +67,7 @@ pub unsafe trait DirectMemoryAccessRegion {
 /// [`configure_with_ring_entries`](crate::network_interface_controller::configure_with_ring_entries)
 /// take a region that implements it, and
 /// [`bring_up_with_motorcomm_yt8531_and_ring_entries`](crate::bring_up::bring_up_with_motorcomm_yt8531_and_ring_entries)
-/// a [`Port`](crate::bring_up::Port) that does. A [`layout::RegionLayout`] larger than
+/// a [`Port`](crate::bring_up::Port) that does. A [`layout::DirectMemoryAccessRegionLayout`] larger than
 /// `REGION_BYTES` does not compile there, so a region is never handed rings it has no room for.
 /// The default rings need neither.
 ///
@@ -77,7 +77,7 @@ pub unsafe trait DirectMemoryAccessRegion {
 /// offset below `REGION_BYTES`, not only below [`layout::DIRECT_MEMORY_ACCESS_REGION_BYTES`]. On a
 /// [`Port`](crate::bring_up::Port), the same holds for every region it lends.
 #[allow(unsafe_code)]
-pub unsafe trait DirectMemoryAccessRegionBytes {
+pub unsafe trait SizedDirectMemoryAccessRegion {
     /// How many bytes the region holds, all of them covered by the `# Safety` promises.
     const REGION_BYTES: u64;
 }
@@ -343,23 +343,23 @@ impl<R: DirectMemoryAccessRegion, C: Hardware + Tails> DataPlane<R, C> {
 }
 
 impl<
-    R: DirectMemoryAccessRegion + DirectMemoryAccessRegionBytes,
+    R: DirectMemoryAccessRegion + SizedDirectMemoryAccessRegion,
     C: Hardware + Tails,
     const RECEIVE_RING_ENTRIES: u16,
     const TRANSMIT_RING_ENTRIES: u16,
 > DataPlane<R, C, RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>
 {
     /// [`DataPlane::new`] for rings of the sizes the type names, over a region that states its
-    /// size. Sizes [`layout::RegionLayout`] refuses, or a layout over its `REGION_BYTES`, do not
+    /// size. Sizes [`layout::DirectMemoryAccessRegionLayout`] refuses, or a layout over its `REGION_BYTES`, do not
     /// compile: the second example is the first with a region of the default layout's size.
     ///
     /// # Examples
     ///
     /// ```
-    /// use designware_ethernet_quality_of_service::{layout::RegionLayout, *};
+    /// use designware_ethernet_quality_of_service::{layout::DirectMemoryAccessRegionLayout, *};
     /// use memory_address_kinds::VirtualDeviceAddress; struct Region; struct Channel;
     /// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
-    /// unsafe impl DirectMemoryAccessRegionBytes for Region { const REGION_BYTES: u64 = RegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+    /// unsafe impl SizedDirectMemoryAccessRegion for Region { const REGION_BYTES: u64 = DirectMemoryAccessRegionLayout::<256, 64>::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
     /// unsafe impl DirectMemoryAccessRegion for Region {
     ///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
     ///     fn read_u64(&self, _: u64) -> u64 { 0 }
@@ -377,7 +377,7 @@ impl<
     /// use designware_ethernet_quality_of_service::{layout, *};
     /// use memory_address_kinds::VirtualDeviceAddress; struct Region; struct Channel;
     /// // SAFETY, for both impls: no device ever reaches this memory, and the methods touch none.
-    /// unsafe impl DirectMemoryAccessRegionBytes for Region { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
+    /// unsafe impl SizedDirectMemoryAccessRegion for Region { const REGION_BYTES: u64 = layout::DIRECT_MEMORY_ACCESS_REGION_BYTES; }
     /// unsafe impl DirectMemoryAccessRegion for Region {
     ///     fn direct_memory_access_bus_address(&self) -> VirtualDeviceAddress { VirtualDeviceAddress::new(0x4000_0000) }
     ///     fn read_u64(&self, _: u64) -> u64 { 0 }
@@ -404,7 +404,10 @@ impl<
 {
     /// A data plane over `region` and `channel` with nothing started and nothing touched.
     fn over(region: R, channel: C) -> Self {
-        let () = layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::RINGS_FIT_THEIR_PAGES;
+        let () = layout::DirectMemoryAccessRegionLayout::<
+            RECEIVE_RING_ENTRIES,
+            TRANSMIT_RING_ENTRIES,
+        >::RINGS_FIT_THEIR_PAGES;
         DataPlane {
             rings: Rings::new(),
             parts: Some((region, channel)),
@@ -646,23 +649,23 @@ impl<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>
 
     /// Receive descriptor `index`'s offset in this layout.
     const fn layout_receive_descriptor(index: u16) -> u64 {
-        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_descriptor(
+        layout::DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_descriptor(
             index,
         )
     }
     /// Transmit descriptor `index`'s offset in this layout.
     const fn layout_transmit_descriptor(index: u16) -> u64 {
-        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::transmit_descriptor(
+        layout::DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::transmit_descriptor(
             index,
         )
     }
     /// Receive buffer `index`'s offset in this layout.
     const fn layout_receive_buffer(index: u16) -> u64 {
-        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(index)
+        layout::DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::receive_buffer(index)
     }
     /// Transmit buffer `index`'s offset in this layout.
     const fn layout_transmit_buffer(index: u16) -> u64 {
-        layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::transmit_buffer(index)
+        layout::DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::transmit_buffer(index)
     }
 
     /// The receive tail address for a ring whose held-back slot is `slot`.
@@ -826,15 +829,15 @@ impl<const RECEIVE_RING_ENTRIES: u16, const TRANSMIT_RING_ENTRIES: u16>
 /// **`R` holds the layout of rings of `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES`
 /// descriptors**, checked when the compiler builds the caller: a data plane or a configuration
 /// over a region too small for its rings does not compile. Reading it also checks the sizes
-/// ([`layout::RegionLayout`]).
+/// ([`layout::DirectMemoryAccessRegionLayout`]).
 pub(crate) const fn region_holds_layout<
-    R: DirectMemoryAccessRegionBytes,
+    R: SizedDirectMemoryAccessRegion,
     const RECEIVE_RING_ENTRIES: u16,
     const TRANSMIT_RING_ENTRIES: u16,
 >() {
     const {
         assert!(
-            layout::RegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES
+            layout::DirectMemoryAccessRegionLayout::<RECEIVE_RING_ENTRIES, TRANSMIT_RING_ENTRIES>::DIRECT_MEMORY_ACCESS_REGION_BYTES
                 <= R::REGION_BYTES,
             "the region is smaller than the layout of its rings"
         );
