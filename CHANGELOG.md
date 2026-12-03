@@ -14,7 +14,7 @@ sentence beside it.
   sleep bit takes the name `SLEEP_CONTROL_1_SLEEP_MODE_ENABLE`.
 - The caller chooses the ring sizes. `DataPlane` takes two const parameters,
   `RECEIVE_RING_ENTRIES` and `TRANSMIT_RING_ENTRIES`, defaulting to `RECEIVE_ENTRIES` (64) and
-  `TRANSMIT_ENTRIES` (16), so `DataPlane<R, C>` and every existing item keep their meaning.
+  `TRANSMIT_ENTRIES` (16), so `DataPlane<R, C>` and `DataPlane::new` have the default rings.
   `DataPlane::with_ring_entries`, `network_interface_controller::configure_with_ring_entries` and
   `bring_up::bring_up_with_motorcomm_yt8531_and_ring_entries` take other sizes, and
   `layout::RegionLayout` gives the region's size and offsets for them. Each ring holds from 2 to
@@ -43,23 +43,25 @@ sentence beside it.
   Synopsys DesignWare Ethernet QoS controller (4.x and 5.x) only, and not the gigabit media access controller (GMAC) or the 10-gigabit media access controller. The
   repository moves to `partsfoundry/designware_ethernet_quality_of_service`. No release carried
   the old name to a registry.
-- Breaking: names match `e1000e`'s, ruled by the architect. `DataPlane::channel` is
-  `DataPlane::registers`. `DirectMemoryAccessRegion::bus_address` is
-  `direct_memory_access_bus_address` and returns `memory_address_kinds::VirtualDeviceAddress`
-  rather than a bare `u64` (the crate's first dependency, pinned at a landed commit). `link::Speed`
-  is `link::LinkSpeed`, and its variants `Ten`, `Hundred` and `Thousand` are
-  `TenMegabitsPerSecond`, `HundredMegabitsPerSecond` and `OneGigabitPerSecond`.
-- Breaking: `DataPlane::stop` returns `StopError`, holding the registers, when a channel does not
-  stop; before, it returned the data plane. The region is leaked with `core::mem::forget` then,
-  never released under a device that may still write it, as a drop already did. `StopError`
+- Breaking: names match `e1000e`'s, ruled by the architect. `DataPlane::registers` lends the
+  register page. `DirectMemoryAccessRegion::direct_memory_access_bus_address` returns
+  `memory_address_kinds::VirtualDeviceAddress` rather than a bare `u64` (the crate's first
+  dependency, pinned at a landed commit). `link::Speed` is `link::LinkSpeed`, and its variants
+  `Ten`, `Hundred` and `Thousand` are `TenMegabitsPerSecond`, `HundredMegabitsPerSecond` and
+  `OneGigabitPerSecond`.
+- `DataPlane::stop` consumes the data plane. It returns the region and the registers when both
+  channels stop, and otherwise `StopError`, holding the registers alone. The region is leaked with
+  `core::mem::forget` then, never released under a device that may still write it. `StopError`
   implements `Display` and `core::error::Error` for any registers type, and `into_inner` gives
   them back. The data plane's documentation has a "Dropping and leaking" section.
 - Breaking: `DirectMemoryAccessRegion` is an `unsafe trait` whose implementer reports the bus
-  address the device sees the region at (`bus_address`). Its `# Safety` section lists what the
-  implementer promises: the memory is valid for the region's length, reached by no one else but
-  through the trait, and mapped while the value lives. That `unsafe impl` is the one `unsafe` a caller writes; every
-  call into the crate is safe. Before, a caller passed the bus address beside the region, and a
-  wrong one let the device write memory the caller had not offered.
+  address the device sees the region at (`direct_memory_access_bus_address`). Its `# Safety`
+  section lists what the implementer promises: the address is where the device sees the memory,
+  which is valid for the region's length, reached by nothing but the trait and the controller's
+  DMA, and mapped while the value lives, and every method is a volatile access. That `unsafe impl`,
+  and the one of `DirectMemoryAccessRegionBytes` for ring sizes the caller chooses, is all the
+  `unsafe` a caller writes; every call into the crate is safe. Before, a caller passed the bus
+  address beside the region, and a wrong one let the device write memory the caller had not offered.
 - Breaking: `DataPlane::new` takes the region and the direct memory access (DMA) register page by value and owns them;
   `start`, `receive`, `is_frame_waiting`, `transmit` and `can_transmit` take no region, tails or
   bus address. `start` checks that the ring registers name this region and returns `StartError`
@@ -67,8 +69,8 @@ sentence beside it.
   before a successful start is `TransmitError::NotStarted`.
 - Dropping a data plane stops both DMA channels, waits for the channel status register to say so,
   and empties both rings before the region is released; a channel that does not stop makes the
-  drop leak the region instead. `DataPlane::stop` does the same and hands the region and the
-  channel back, and `DataPlane::region` and `DataPlane::channel` lend them.
+  drop leak the region instead. `DataPlane::stop` stops them the same way, and
+  `DataPlane::region` and `DataPlane::registers` lend the region and the registers.
 - Breaking: `network_interface_controller::configure` takes the region and reads its bus address
   from it. `Inputs` no longer carries the region's physical address, which the `Port`'s region
   reports, and the bring-up stops the DMA before it acts on the coherence probe's verdict, so a
