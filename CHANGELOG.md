@@ -56,13 +56,14 @@ sentence beside it.
   them back. The data plane's documentation has a "Dropping and leaking" section.
 - Breaking: `DirectMemoryAccessRegion` is an `unsafe trait` whose implementer reports the bus
   address the device sees the region at (`direct_memory_access_bus_address`). Its `# Safety`
-  section lists what the implementer promises: the address is where the device sees the memory,
-  which is valid for the region's length, reached by nothing but the trait and the controller's
-  DMA, and mapped while the value lives, and every method is a volatile access. That `unsafe impl`,
-  and the one of `DirectMemoryAccessRegionBytes` for ring sizes the caller chooses, is all the
-  `unsafe` a caller writes; every call into the crate is safe. Before, a caller passed the bus
-  address beside the region, and a wrong one let the device write memory the caller had not offered.
-- Breaking: `DataPlane::new` takes the region and the direct memory access (DMA) register page by value and owns them;
+  section lists what the implementer promises: the device sees the memory at that address; the
+  memory is valid for the region's length, reached by nothing but the trait and the controller's
+  direct memory access (DMA), and mapped while the value lives; and every method is a volatile
+  access. That `unsafe impl`, and the one of `DirectMemoryAccessRegionBytes` for ring sizes the
+  caller chooses, is all the `unsafe` a caller writes; every call into the crate is safe. Before, a
+  caller passed the bus address beside the region, and a wrong one let the device write memory the
+  caller had not offered.
+- Breaking: `DataPlane::new` takes the region and the DMA register page by value and owns them;
   `start`, `receive`, `is_frame_waiting`, `transmit` and `can_transmit` take no region, tails or
   bus address. `start` checks that the ring registers name this region and returns `StartError`
   when they do not (`RingsElsewhere`) or when a channel does not stop (`DidNotStop`). `transmit`
